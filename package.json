@@ -1,0 +1,1 @@
+{"description":"Slack inbox for Meta Ray-Ban Display glasses (Web App + companion server)","engines":{"node":">=18"},"main":"server.js","name":"slack-glasses-webapp","private":true,"scripts":{"start":"node server.js"},"version":"1.0.0"}
