@@ -144,9 +144,25 @@ DETAIL_ACTIONS.forEach((id, i) =>
   $(id).addEventListener('click', () => { detailFocus = i; activateDetailAction(); }));
 
 // ---------- Data ----------
+// The glasses page is hosted on GitHub Pages, the inbox API lives on
+// the companion server. Point the app at it once with ?backend=https://…
+// in the Web App URL — it's remembered in local storage after that.
+// With no backend configured it tries the same origin (local dev).
+function inboxUrl() {
+  try {
+    const qs = new URLSearchParams(location.search);
+    const fromQs = qs.get('backend');
+    if (fromQs) localStorage.setItem('slackBackend', fromQs);
+    const base = fromQs || localStorage.getItem('slackBackend') || '';
+    return base ? base.replace(/\/$/, '') + '/api/slack/inbox' : '/api/slack/inbox';
+  } catch {
+    return '/api/slack/inbox';
+  }
+}
+
 async function load() {
   try {
-    const res = await fetch('/api/slack/inbox', { headers: { 'Accept': 'application/json' } });
+    const res = await fetch(inboxUrl(), { headers: { 'Accept': 'application/json' } });
     if (!res.ok) throw new Error('no backend');
     const data = await res.json();
     if (Array.isArray(data.messages) && data.messages.length) {

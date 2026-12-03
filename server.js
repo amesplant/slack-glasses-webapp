@@ -65,7 +65,12 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/api/slack/inbox') {
     const messages = LIVE ? await fetchSlackInbox() : SAMPLE;
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    // CORS: the glasses page is served from GitHub Pages, a different
+    // origin from this server, so the fetch needs explicit permission.
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Access-Control-Allow-Origin': '*',
+    });
     res.end(JSON.stringify({ live: LIVE, messages }));
     return;
   }
