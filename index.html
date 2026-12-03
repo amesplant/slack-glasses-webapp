@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <!-- 600x600 is the Meta Ray-Ban Display viewport. This meta tag is critical. -->
+  <meta name="viewport" content="width=600, height=600, initial-scale=1.0, user-scalable=no">
+  <title>Slack — Glasses Inbox</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="manifest" href="manifest.json">
+</head>
+<body>
+  <div id="app">
+    <!-- Header -->
+    <header id="header">
+      <div class="header-row">
+        <span class="logo" aria-hidden="true">#</span>
+        <h1>Slack</h1>
+        <span id="unread-badge" class="badge">0</span>
+        <span id="conn-status" class="conn demo">DEMO</span>
+      </div>
+      <!-- Filter tabs: Mentions / DMs / All. Left/Right on the D-pad switches tabs. -->
+      <nav id="tabs" role="tablist">
+        <button class="tab active" data-filter="mentions" role="tab">Mentions</button>
+        <button class="tab" data-filter="dms" role="tab">DMs</button>
+        <button class="tab" data-filter="all" role="tab">All</button>
+      </nav>
+    </header>
+
+    <!-- List view -->
+    <main id="list-view">
+      <ul id="message-list"></ul>
+      <p id="empty-state" class="empty" hidden>Nothing here. You're all caught up.</p>
+    </main>
+
+    <!-- Detail view (hidden until a message is selected) -->
+    <section id="detail-view" hidden>
+      <div class="detail-meta">
+        <span id="detail-channel"></span>
+        <span id="detail-time"></span>
+      </div>
+      <h2 id="detail-author"></h2>
+      <p id="detail-text"></p>
+      <div class="detail-actions">
+        <button id="btn-mark-read" class="action focusable">Mark read</button>
+        <button id="btn-reply" class="action focusable">Reply…</button>
+        <button id="btn-back" class="action focusable">← Back</button>
+      </div>
+      <p id="reply-note" class="reply-note" hidden>
+        Reply uses glasses dictation in the live Slack build.
+        This prototype records your intent locally only — nothing is sent.
+      </p>
+    </section>
+
+    <footer id="footer">
+      <span>↑↓ select</span><span>←→ tabs</span><span>Enter open</span><span>Esc back</span>
+    </footer>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
