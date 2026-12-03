@@ -153,7 +153,7 @@ function inboxUrl() {
     const qs = new URLSearchParams(location.search);
     const fromQs = qs.get('backend');
     if (fromQs) localStorage.setItem('slackBackend', fromQs);
-    const base = fromQs || localStorage.getItem('slackBackend') || '';
+    const base = fromQs || localStorage.getItem('slackBackend') || 'https://slack-glasses-server.onrender.com';
     return base ? base.replace(/\/$/, '') + '/api/slack/inbox' : '/api/slack/inbox';
   } catch {
     return '/api/slack/inbox';
