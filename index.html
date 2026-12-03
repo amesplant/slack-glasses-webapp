@@ -10,14 +10,13 @@
   <!-- Identify this page as Meta Ray-Ban Display compatible -->
   <meta name="mrbd-web-app-capable" content="yes">
   <!-- App icon: Meta checks the page source and manifest for a PNG
-       favicon larger than 52x52 (SVG not supported). This is Slack's
-       own 400x400 hash mark, served from Slack's CDN — the GitHub
-       connector used to publish this site can only push text files,
-       so the icon is linked, not hosted here. Local copies
-       (icon-96/192/512.png, apple-touch-icon.png) are in the repo
-       folder for a future git push. -->
-  <link rel="icon" type="image/png" sizes="400x400" href="https://a.slack-edge.com/80588/marketing/img/icons/icon_slack_hash_colored.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="https://a.slack-edge.com/80588/marketing/img/icons/icon_slack_hash_colored.png">
+       favicon larger than 52x52 (SVG not supported). The glasses
+       launcher wants the icon SAME-ORIGIN at the app root — a remote
+       CDN icon showed in the phone app but not on the glasses.
+       Icons below are Slack's hash mark on white, generated locally. -->
+  <link rel="icon" type="image/png" sizes="192x192" href="favicon.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
   <link rel="manifest" href="manifest.json">
 </head>
