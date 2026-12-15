@@ -101,10 +101,22 @@ async function fetchSlackInbox() {
   try {
     const auth = await slackApi('auth.test', token);
     const botId = auth.user_id;
-    const list = await slackApi('conversations.list', token, {
-      types: 'public_channel,private_channel,im', exclude_archived: 'true', limit: '200',
-    });
-    const convs = (list.channels || []).filter(c => c.is_member || c.is_im);
+    // List each type separately and tolerate missing scopes per type:
+    // the approved app has im:read but not channels:read/groups:read,
+    // so channel listing fails with missing_scope while DMs still work.
+    // Adding those two scopes later lights up channel mentions with no
+    // code change.
+    const convs = [];
+    for (const type of ['im', 'public_channel', 'private_channel']) {
+      try {
+        const list = await slackApi('conversations.list', token, {
+          types: type, exclude_archived: 'true', limit: '200',
+        });
+        convs.push(...(list.channels || []).filter(c => c.is_member || c.is_im));
+      } catch (err) {
+        console.error(`conversations.list ${type} skipped:`, err.message);
+      }
+    }
     const found = [];
     for (const conv of convs) {
       const history = await slackApi('conversations.history', token, { channel: conv.id, limit: '10' });
