@@ -221,6 +221,12 @@ function escapeHtml(s) {
 
 // ---------- Input: D-pad / Neural Band / keyboard ----------
 document.addEventListener('keydown', (e) => {
+  // The temple touchpad's tap sometimes arrives as key "Unidentified"
+  // instead of Enter (Neural Band pinch sends Enter reliably). Treat
+  // it as select everywhere except compose, where a tap on the text
+  // field is what opens the dictation/handwriting composer.
+  const key = (e.key === 'Unidentified' && view !== 'compose') ? 'Enter' : e.key;
+  e = { ...e, key };
   if (view === 'list') {
     if (e.key === 'ArrowDown') { focusIndex = Math.min(focusIndex + 1, visible().length - 1); render(); }
     else if (e.key === 'ArrowUp') { focusIndex = Math.max(focusIndex - 1, 0); render(); }
