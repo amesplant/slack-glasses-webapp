@@ -332,6 +332,48 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+
+  if (url.pathname === '/api/slack/mark-read') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+    if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
+    let raw = '';
+    req.on('data', c => { raw += c; if (raw.length > 10000) req.destroy(); });
+    req.on('end', async () => {
+      const send = (code, obj) => {
+        res.writeHead(code, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(obj));
+      };
+      const expected = process.env.REPLY_KEY;
+      if (!expected || !process.env.SLACK_USER_TOKEN) {
+        return send(503, { ok: false, error: 'not configured' });
+      }
+      let body = {};
+      try { body = JSON.parse(raw); } catch { return send(400, { ok: false, error: 'bad json' }); }
+      const given = Buffer.from(String(body.key || ''));
+      const want = Buffer.from(expected);
+      if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
+        return send(401, { ok: false, error: 'bad key' });
+      }
+      const channel = String(body.channel || '');
+      const ts = String(body.ts || '');
+      if (!/^[CDG][A-Z0-9]+$/.test(channel) || !/^\d+\.\d+$/.test(ts)) {
+        return send(400, { ok: false, error: 'missing channel or ts' });
+      }
+      try {
+        // conversations.mark needs im:write / channels:write /
+        // groups:write user scopes depending on conversation type.
+        const data = await slackApi('conversations.mark', process.env.SLACK_USER_TOKEN, { channel, ts });
+        return send(200, { ok: true });
+      } catch (err) {
+        return send(502, { ok: false, error: err.message });
+      }
+    });
+    return;
+  }
+
   if (url.pathname === '/slack/events' && req.method === 'POST') {
     let raw = '';
     req.on('data', c => raw += c);

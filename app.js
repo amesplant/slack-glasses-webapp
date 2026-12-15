@@ -51,7 +51,19 @@ function saveReadIds() {
   // Keep the stored set bounded; ids are channel:ts strings.
   localStorage.setItem('slackReadIds', JSON.stringify([...readIds].slice(-500)));
 }
-function markRead(m) { m.unread = false; readIds.add(m.id); saveReadIds(); }
+function markRead(m) {
+  m.unread = false; readIds.add(m.id); saveReadIds();
+  // Sync back to Slack too (needs the *:write user scopes; fails
+  // quietly until they're approved — local state already updated).
+  const key = localStorage.getItem('slackReplyKey');
+  if (key && m.channelId && m.ts) {
+    fetch(backendBase() + '/api/slack/mark-read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, channel: m.channelId, ts: m.ts }),
+    }).catch(() => {});
+  }
+}
 let hasServerData = false;         // true once the companion server answered
 
 const $ = (id) => document.getElementById(id);
