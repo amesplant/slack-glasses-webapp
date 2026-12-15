@@ -142,11 +142,18 @@ async function fetchUserInbox(token) {
     const me = auth.user_id;
     const found = [];
 
-    // Mentions of Ames anywhere he can see.
-    const search = await slackApi('search.messages', token, {
-      query: `<@${me}>`, sort: 'timestamp', sort_dir: 'desc', count: '20',
-    });
-    for (const m of search.messages?.matches || []) {
+    // Mentions of Ames anywhere he can see. Tolerate failure here so
+    // DMs still flow if search is unavailable for any reason.
+    let matches = [];
+    try {
+      const search = await slackApi('search.messages', token, {
+        query: `<@${me}>`, sort: 'timestamp', sort_dir: 'desc', count: '20',
+      });
+      matches = search.messages?.matches || [];
+    } catch (err) {
+      console.error('search.messages skipped:', err.message);
+    }
+    for (const m of matches) {
       if (!m.text || m.user === me) continue;
       found.push({
         id: `${m.channel.id}:${m.ts}`, kind: 'mention',
