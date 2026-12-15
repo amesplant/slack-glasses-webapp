@@ -80,6 +80,13 @@ function render() {
     listEl.appendChild(li);
   });
 
+  // Keep the focused row on screen: with ~4 rows visible in 600px and
+  // up to 20 messages, D-pad focus walks off the bottom without this.
+  const focusedEl = listEl.children[focusIndex];
+  if (focusedEl && view === 'list') {
+    focusedEl.scrollIntoView({ block: 'nearest' });
+  }
+
   $('empty-state').hidden = items.length > 0;
   $('unread-badge').textContent = messages.filter(m => m.unread).length;
   document.querySelectorAll('.tab').forEach(t =>
