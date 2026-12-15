@@ -130,10 +130,12 @@ async function fetchSlackInbox() {
       }
     }
     found.sort((a, b) => Number(b.ts) - Number(a.ts));
-    return found.slice(0, 20).map(({ ts, ...m }) => m);
+    return { messages: found.slice(0, 20).map(({ ts, ...m }) => m) };
   } catch (err) {
     console.error('live inbox failed:', err.message);
-    return [];
+    // Surface the Slack error (never the token) so an empty inbox is
+    // diagnosable from the endpoint instead of silently blank.
+    return { messages: [], error: err.message };
   }
 }
 
@@ -155,14 +157,14 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
   if (url.pathname === '/api/slack/inbox') {
-    const messages = LIVE ? await fetchSlackInbox() : SAMPLE;
+    const { messages, error } = LIVE ? await fetchSlackInbox() : { messages: SAMPLE };
     // CORS: the glasses page is served from GitHub Pages, a different
     // origin from this server, so the fetch needs explicit permission.
     res.writeHead(200, {
       'Content-Type': 'application/json',
       'Access-Control-Allow-Origin': '*',
     });
-    res.end(JSON.stringify({ live: LIVE, messages }));
+    res.end(JSON.stringify({ live: LIVE, messages, ...(error ? { error } : {}) }));
     return;
   }
 
