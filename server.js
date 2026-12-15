@@ -29,7 +29,7 @@ const crypto = require('crypto');
 
 const PORT = process.env.PORT || 8080;
 const ROOT = __dirname;
-const LIVE = Boolean(process.env.SLACK_BOT_TOKEN);
+const LIVE = Boolean(process.env.SLACK_USER_TOKEN || process.env.SLACK_BOT_TOKEN);
 
 const SAMPLE = [
   { id: 's1', kind: 'mention', channel: '#eng', author: 'Priya',
@@ -111,22 +111,93 @@ function formatTime(ts) {
   });
 }
 
-// Live inbox: @mentions of the bot + DMs, newest first, in the shape
-// app.js already renders ({id, kind, channel, author, text, time, unread}).
-// Polls only conversations the bot is a member of, so a workspace with
-// hundreds of channels stays cheap. On any Slack API failure returns []
-// (never the sample data — with live:true the UI must not show DEMO
-// messages as if they were real).
+// Live inbox, newest first, in the shape app.js renders
+// ({id, kind, channel, author, text, time, unread}).
+//
+// Preferred path (SLACK_USER_TOKEN set): Ames's own inbox — mentions of
+// him found via search.messages (search:read) plus his DMs
+// (im:read/im:history). Fallback (bot token only): DMs to the bot and
+// mentions of the bot in channels it is in. On Slack API failure returns
+// an empty list plus the error (never sample data — with live:true the
+// UI must not show DEMO messages as if they were real).
+//
+// Results are cached 45s: the glasses refresh every 60s and the
+// keep-warm check pings every 10 min, and search/history rate limits
+// are per-minute, so uncached polling would throttle itself.
+let inboxCache = { at: 0, value: null };
 async function fetchSlackInbox() {
-  const token = process.env.SLACK_BOT_TOKEN;
+  if (inboxCache.value && Date.now() - inboxCache.at < 45000) {
+    return inboxCache.value;
+  }
+  const value = process.env.SLACK_USER_TOKEN
+    ? await fetchUserInbox(process.env.SLACK_USER_TOKEN)
+    : await fetchBotInbox(process.env.SLACK_BOT_TOKEN);
+  if (!value.error) inboxCache = { at: Date.now(), value };
+  return value;
+}
+
+async function fetchUserInbox(token) {
+  try {
+    const auth = await slackApi('auth.test', token);
+    const me = auth.user_id;
+    const found = [];
+
+    // Mentions of Ames anywhere he can see.
+    const search = await slackApi('search.messages', token, {
+      query: `<@${me}>`, sort: 'timestamp', sort_dir: 'desc', count: '20',
+    });
+    for (const m of search.messages?.matches || []) {
+      if (!m.text || m.user === me) continue;
+      found.push({
+        id: `${m.channel.id}:${m.ts}`, kind: 'mention',
+        channel: m.channel.is_im ? 'DM' : `#${m.channel.name || 'channel'}`,
+        author: await userName(token, m.user),
+        text: await cleanText(token, m.text), time: formatTime(m.ts),
+        ts: m.ts, unread: true,
+      });
+    }
+
+    // His DMs: recent messages from the other person in each IM.
+    const list = await slackApi('conversations.list', token, {
+      types: 'im', exclude_archived: 'true', limit: '100',
+    });
+    for (const conv of (list.channels || []).slice(0, 40)) {
+      let history;
+      try {
+        history = await slackApi('conversations.history', token, {
+          channel: conv.id, limit: '5',
+        });
+      } catch (err) {
+        console.error(`DM history ${conv.id} skipped:`, err.message);
+        continue;
+      }
+      for (const m of history.messages || []) {
+        if (!m.text || m.user === me || m.subtype === 'bot_message') continue;
+        found.push({
+          id: `${conv.id}:${m.ts}`, kind: 'dm', channel: 'DM',
+          author: await userName(token, m.user),
+          text: await cleanText(token, m.text), time: formatTime(m.ts),
+          ts: m.ts, unread: true,
+        });
+      }
+    }
+
+    const seen = new Set();
+    const deduped = found.filter(m => !seen.has(m.id) && seen.add(m.id));
+    deduped.sort((a, b) => Number(b.ts) - Number(a.ts));
+    return { messages: deduped.slice(0, 20).map(({ ts, ...m }) => m) };
+  } catch (err) {
+    console.error('live inbox failed:', err.message);
+    return { messages: [], error: err.message };
+  }
+}
+
+async function fetchBotInbox(token) {
   try {
     const auth = await slackApi('auth.test', token);
     const botId = auth.user_id;
     // List each type separately and tolerate missing scopes per type:
-    // the approved app has im:read but not channels:read/groups:read,
-    // so channel listing fails with missing_scope while DMs still work.
-    // Adding those two scopes later lights up channel mentions with no
-    // code change.
+    // the bot has im:read but not channels:read/groups:read.
     const convs = [];
     for (const type of ['im', 'public_channel', 'private_channel']) {
       try {
