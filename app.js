@@ -45,12 +45,18 @@ let composeFocus = 0;
 let lastViewChange = 0;            // debounce double-Enter from one tap              // index into COMPOSE_FIELDS
 const COMPOSE_FIELDS = ['reply-text', 'btn-send', 'btn-cancel'];
 let detailFocus = 0;               // which detail action is focused
-const DETAIL_ACTIONS = ['btn-mark-read', 'btn-reply', 'btn-back'];
+const DETAIL_ACTIONS = ['btn-mark-read', 'btn-reply', 'btn-dismiss', 'btn-back'];
 let current = null;                // message shown in detail view
 const readIds = new Set(JSON.parse(localStorage.getItem('slackReadIds') || '[]'));
 function saveReadIds() {
   // Keep the stored set bounded; ids are channel:ts strings.
   localStorage.setItem('slackReadIds', JSON.stringify([...readIds].slice(-500)));
+}
+const dismissedIds = new Set(JSON.parse(localStorage.getItem('slackDismissedIds') || '[]'));
+function dismiss(m) {
+  dismissedIds.add(m.id);
+  localStorage.setItem('slackDismissedIds', JSON.stringify([...dismissedIds].slice(-1000)));
+  messages = messages.filter(x => x.id !== m.id);
 }
 function markRead(m) {
   m.unread = false; readIds.add(m.id); saveReadIds();
@@ -71,9 +77,10 @@ const $ = (id) => document.getElementById(id);
 const listEl = $('message-list');
 
 function visible() {
-  if (filter === 'mentions') return messages.filter(m => m.kind === 'mention');
-  if (filter === 'dms') return messages.filter(m => m.kind === 'dm');
-  return messages;
+  const live = messages.filter(m => !dismissedIds.has(m.id));
+  if (filter === 'mentions') return live.filter(m => m.kind === 'mention');
+  if (filter === 'dms') return live.filter(m => m.kind === 'dm');
+  return live;
 }
 
 // ---------- Rendering ----------
@@ -101,7 +108,7 @@ function render() {
   }
 
   $('empty-state').hidden = items.length > 0;
-  $('unread-badge').textContent = messages.filter(m => m.unread).length;
+  $('unread-badge').textContent = messages.filter(m => m.unread && !dismissedIds.has(m.id)).length;
   document.querySelectorAll('.tab').forEach(t =>
     t.classList.toggle('active', t.dataset.filter === filter));
   renderDetailFocus();
@@ -120,6 +127,7 @@ function openDetail() {
   $('detail-time').textContent = current.time;
   $('detail-author').textContent = current.author;
   $('detail-text').textContent = current.text;
+  $('detail-text').scrollTop = 0;
   $('compose').hidden = true;
   $('reply-status').hidden = true;
   view = 'detail'; detailFocus = 0; lastViewChange = Date.now();
@@ -141,6 +149,7 @@ function activateDetailAction() {
   if (id === 'btn-back') closeDetail();
   if (id === 'btn-mark-read') { markRead(current); closeDetail(); }
   if (id === 'btn-reply') openCompose();
+  if (id === 'btn-dismiss') { dismiss(current); closeDetail(); }
 }
 
 
@@ -178,7 +187,9 @@ function renderComposeFocus() {
   }
 }
 
+let sendingReply = false;
 async function sendReply() {
+  if (sendingReply) return; // one tap can arrive as two Enters
   const text = $('reply-text').value.trim();
   const status = $('reply-status');
   if (!text) { status.textContent = 'Write or dictate a reply first.'; status.hidden = false; return; }
@@ -189,6 +200,7 @@ async function sendReply() {
     localStorage.setItem('slackReplyKey', key);
   }
   status.textContent = 'Sending…'; status.hidden = false;
+  sendingReply = true;
   try {
     const res = await fetch(backendBase() + '/api/slack/reply', {
       method: 'POST',
@@ -212,6 +224,8 @@ async function sendReply() {
     } else {
       status.textContent = 'Could not send: ' + err.message;
     }
+  } finally {
+    sendingReply = false;
   }
 }
 
@@ -232,7 +246,8 @@ document.addEventListener('keydown', (e) => {
   const SELECT_KEYS = ['Unidentified', ' ', 'Select', 'OK'];
   const key = (SELECT_KEYS.includes(e.key) && view !== 'compose') ? 'Enter' : e.key;
   if (key === 'Enter' && Date.now() - lastViewChange < 700) return;
-  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Escape'].includes(key)) {
+  if (view !== 'compose' &&
+      ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Escape'].includes(key)) {
     e.preventDefault?.();
   }
   e = { ...e, key };
@@ -258,6 +273,9 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeDetail();
     else if (e.key === 'ArrowRight') { detailFocus = Math.min(detailFocus + 1, DETAIL_ACTIONS.length - 1); renderDetailFocus(); }
     else if (e.key === 'ArrowLeft') { detailFocus = Math.max(detailFocus - 1, 0); renderDetailFocus(); }
+    // Up/down scrolls a long message; left/right moves between actions.
+    else if (e.key === 'ArrowDown') $('detail-text').scrollBy({ top: 160 });
+    else if (e.key === 'ArrowUp') $('detail-text').scrollBy({ top: -160 });
     else if (e.key === 'Enter') activateDetailAction();
   }
 });
