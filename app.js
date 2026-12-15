@@ -44,6 +44,8 @@ let view = 'list';                 // 'list' | 'detail'
 let detailFocus = 0;               // which detail action is focused
 const DETAIL_ACTIONS = ['btn-mark-read', 'btn-reply', 'btn-back'];
 let current = null;                // message shown in detail view
+const readIds = new Set();         // locally marked read; survives refresh
+let hasServerData = false;         // true once the companion server answered
 
 const $ = (id) => document.getElementById(id);
 const listEl = $('message-list');
@@ -109,7 +111,7 @@ function activateDetailAction() {
   if (!current) return;
   const id = DETAIL_ACTIONS[detailFocus];
   if (id === 'btn-back') closeDetail();
-  if (id === 'btn-mark-read') { current.unread = false; closeDetail(); }
+  if (id === 'btn-mark-read') { current.unread = false; readIds.add(current.id); closeDetail(); }
   if (id === 'btn-reply') { $('reply-note').hidden = false; }
 }
 
@@ -165,17 +167,34 @@ async function load() {
     const res = await fetch(inboxUrl(), { headers: { 'Accept': 'application/json' } });
     if (!res.ok) throw new Error('no backend');
     const data = await res.json();
-    if (Array.isArray(data.messages) && data.messages.length) {
-      messages = data.messages;
-      $('conn-status').textContent = data.live ? 'LIVE' : 'DEMO';
-      $('conn-status').className = 'conn ' + (data.live ? 'live' : 'demo');
-      render();
-      return;
+    if (Array.isArray(data.messages)) {
+      // Live mode: an empty inbox is a real answer — show the empty
+      // state ("You're all caught up"), never the demo samples.
+      // Demo mode: the server sends samples, so an empty array here
+      // means something is off; fall through to the sample fallback.
+      if (data.live || data.messages.length) {
+        messages = data.messages.map(m => ({ ...m, unread: m.unread && !readIds.has(m.id) }));
+        hasServerData = true;
+        $('conn-status').textContent = data.live ? 'LIVE' : 'DEMO';
+        $('conn-status').className = 'conn ' + (data.live ? 'live' : 'demo');
+        render();
+        return;
+      }
     }
     throw new Error('empty');
   } catch {
+    // A failed refresh keeps the last good inbox on screen. Only a
+    // failed first load falls back to samples — and that retries soon,
+    // because the usual cause is the Render free plan waking from sleep
+    // (30–60s), after which the real inbox should replace the samples
+    // without Ames having to reopen the app on the glasses.
+    if (hasServerData) return;
     messages = SAMPLE_MESSAGES;
     render();
+    setTimeout(load, 15000);
   }
 }
 load();
+// Glanceable means current: refresh once a minute while browsing the
+// list (not while reading a message), preserving filter and focus.
+setInterval(() => { if (view === 'list') load(); }, 60000);

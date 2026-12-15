@@ -17,8 +17,10 @@
  *   3. Event Subscriptions: app_mention, message.im
  *      Request URL: https://<your-host>/slack/events
  *   4. Run:  SLACK_BOT_TOKEN=xoxb-... SLACK_SIGNING_SECRET=... node server.js
- *   5. Implement fetchSlackInbox() against Slack's Web API and
- *      verify request signatures in /slack/events before trusting events.
+ *   5. fetchSlackInbox() is implemented (2026-12-03, untested against a
+ *      real workspace — no token yet): it polls conversations the bot is
+ *      in, keeps @mentions and DMs, and merges verified /slack/events.
+ *      /slack/events verifies signatures before trusting events.
  */
 const http = require('http');
 const fs = require('fs');
@@ -43,6 +45,98 @@ const SAMPLE = [
 
 const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json' };
 
+// Recent verified Slack events (app_mention / message.im), newest first,
+// capped so the in-memory store stays small. Merged into the inbox so a
+// mention lands quickly even before the next history poll sees it.
+const RECENT_EVENTS = [];
+function rememberEvent(ev) {
+  if (!ev || !ev.ts || !ev.text) return;
+  const key = `${ev.channel || ''}:${ev.ts}`;
+  if (RECENT_EVENTS.some(e => e.key === key)) return;
+  RECENT_EVENTS.unshift({ key, ts: ev.ts, channel: ev.channel, user: ev.user, text: ev.text,
+    kind: ev.type === 'app_mention' ? 'mention' : 'dm' });
+  if (RECENT_EVENTS.length > 50) RECENT_EVENTS.length = 50;
+}
+
+async function slackApi(method, token, params = {}) {
+  const qs = new URLSearchParams(params);
+  const res = await fetch(`https://slack.com/api/${method}?${qs}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json();
+  if (!data.ok) throw new Error(`Slack ${method}: ${data.error || 'unknown error'}`);
+  return data;
+}
+
+const userNames = new Map();
+async function userName(token, userId) {
+  if (!userId) return 'Slack';
+  if (userNames.has(userId)) return userNames.get(userId);
+  try {
+    const data = await slackApi('users.info', token, { user: userId });
+    const name = data.user?.profile?.display_name || data.user?.real_name || userId;
+    userNames.set(userId, name);
+    return name;
+  } catch { return userId; }
+}
+
+function formatTime(ts) {
+  const d = new Date(Number(ts) * 1000);
+  // Render runs in UTC; show times in Ames's timezone (override with
+  // DISPLAY_TIME_ZONE) so glasses timestamps match his clock.
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-US', {
+    hour: 'numeric', minute: '2-digit',
+    timeZone: process.env.DISPLAY_TIME_ZONE || 'America/Chicago',
+  });
+}
+
+// Live inbox: @mentions of the bot + DMs, newest first, in the shape
+// app.js already renders ({id, kind, channel, author, text, time, unread}).
+// Polls only conversations the bot is a member of, so a workspace with
+// hundreds of channels stays cheap. On any Slack API failure returns []
+// (never the sample data — with live:true the UI must not show DEMO
+// messages as if they were real).
+async function fetchSlackInbox() {
+  const token = process.env.SLACK_BOT_TOKEN;
+  try {
+    const auth = await slackApi('auth.test', token);
+    const botId = auth.user_id;
+    const list = await slackApi('conversations.list', token, {
+      types: 'public_channel,private_channel,im', exclude_archived: 'true', limit: '200',
+    });
+    const convs = (list.channels || []).filter(c => c.is_member || c.is_im);
+    const found = [];
+    for (const conv of convs) {
+      const history = await slackApi('conversations.history', token, { channel: conv.id, limit: '10' });
+      for (const m of history.messages || []) {
+        if (!m.text || m.subtype === 'bot_message' || m.user === botId) continue;
+        const isMention = m.text.includes(`<@${botId}>`);
+        if (!conv.is_im && !isMention) continue;
+        found.push({
+          id: `${conv.id}:${m.ts}`, kind: conv.is_im ? 'dm' : 'mention',
+          channel: conv.is_im ? 'DM' : `#${conv.name || 'channel'}`,
+          author: await userName(token, m.user), text: m.text, time: formatTime(m.ts),
+          ts: m.ts, unread: true,
+        });
+      }
+    }
+    // Merge verified events (already normalised), de-duplicated by id.
+    for (const e of RECENT_EVENTS) {
+      if (!found.some(m => m.id === `${e.channel}:${e.ts}`)) {
+        found.push({ id: `${e.channel}:${e.ts}`, kind: e.kind,
+          channel: e.kind === 'dm' ? 'DM' : `#${e.channel}`,
+          author: await userName(token, e.user), text: e.text,
+          time: formatTime(e.ts), ts: e.ts, unread: true });
+      }
+    }
+    found.sort((a, b) => Number(b.ts) - Number(a.ts));
+    return found.slice(0, 20).map(({ ts, ...m }) => m);
+  } catch (err) {
+    console.error('live inbox failed:', err.message);
+    return [];
+  }
+}
+
 function verifySlackSignature(req, rawBody) {
   const secret = process.env.SLACK_SIGNING_SECRET;
   if (!secret) return false;
@@ -51,13 +145,10 @@ function verifySlackSignature(req, rawBody) {
   if (!ts || Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
   const expected = 'v0=' + crypto.createHmac('sha256', secret)
     .update(`v0:${ts}:${rawBody}`).digest('hex');
-  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sig));
-}
-
-async function fetchSlackInbox() {
-  // TODO (live mode): call conversations.history / search.messages with
-  // SLACK_BOT_TOKEN, map results to {id, kind, channel, author, text, time, unread}.
-  return SAMPLE;
+  // timingSafeEqual throws on length mismatch — a malformed signature
+  // must be a 401, not a crashed server.
+  const a = Buffer.from(expected), b = Buffer.from(sig);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 const server = http.createServer(async (req, res) => {
@@ -90,8 +181,11 @@ const server = http.createServer(async (req, res) => {
       if (!verifySlackSignature(req, raw)) {
         res.writeHead(401); res.end('bad signature'); return;
       }
-      // TODO (live mode): push body.event into the inbox store the
-      // /api/slack/inbox endpoint serves from.
+      // Verified event: keep app mentions and DMs for the inbox.
+      if (body.event && (body.event.type === 'app_mention' ||
+          (body.event.type === 'message' && body.event.channel_type === 'im'))) {
+        rememberEvent(body.event);
+      }
       res.writeHead(200); res.end('ok');
     });
     return;
