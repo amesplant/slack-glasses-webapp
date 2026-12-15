@@ -41,7 +41,8 @@ let messages = [];
 let filter = 'mentions';           // 'mentions' | 'dms' | 'all'
 let focusIndex = 0;                // index into the *visible* list
 let view = 'list';                 // 'list' | 'detail' | 'compose'
-let composeFocus = 0;              // index into COMPOSE_FIELDS
+let composeFocus = 0;
+let lastViewChange = 0;            // debounce double-Enter from one tap              // index into COMPOSE_FIELDS
 const COMPOSE_FIELDS = ['reply-text', 'btn-send', 'btn-cancel'];
 let detailFocus = 0;               // which detail action is focused
 const DETAIL_ACTIONS = ['btn-mark-read', 'btn-reply', 'btn-back'];
@@ -121,7 +122,7 @@ function openDetail() {
   $('detail-text').textContent = current.text;
   $('compose').hidden = true;
   $('reply-status').hidden = true;
-  view = 'detail'; detailFocus = 0;
+  view = 'detail'; detailFocus = 0; lastViewChange = Date.now();
   $('list-view').hidden = true;
   $('detail-view').hidden = false;
   render();
@@ -230,6 +231,10 @@ document.addEventListener('keydown', (e) => {
   if (dbg) dbg.textContent = 'key:' + e.key;
   const SELECT_KEYS = ['Unidentified', ' ', 'Select', 'OK'];
   const key = (SELECT_KEYS.includes(e.key) && view !== 'compose') ? 'Enter' : e.key;
+  if (key === 'Enter' && Date.now() - lastViewChange < 700) return;
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Escape'].includes(key)) {
+    e.preventDefault?.();
+  }
   e = { ...e, key };
   if (view === 'list') {
     if (e.key === 'ArrowDown') { focusIndex = Math.min(focusIndex + 1, visible().length - 1); render(); }
@@ -293,7 +298,10 @@ async function load() {
       // Demo mode: the server sends samples, so an empty array here
       // means something is off; fall through to the sample fallback.
       if (data.live || data.messages.length) {
+        const focusedId = visible()[focusIndex]?.id;
         messages = data.messages.map(m => ({ ...m, unread: m.unread && !readIds.has(m.id) }));
+        const idx = visible().findIndex(m => m.id === focusedId);
+        if (idx >= 0) focusIndex = idx;
         hasServerData = true;
         $('conn-status').textContent = data.live ? 'LIVE' : 'DEMO';
         $('conn-status').className = 'conn ' + (data.live ? 'live' : 'demo');
