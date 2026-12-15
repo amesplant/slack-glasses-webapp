@@ -9,6 +9,10 @@
   <meta name="description" content="Glanceable Slack mentions and DMs on Meta Ray-Ban Display glasses">
   <!-- Identify this page as Meta Ray-Ban Display compatible -->
   <meta name="mrbd-web-app-capable" content="yes">
+  <!-- Always fetch the latest build; the glasses webview caches hard -->
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
   <!-- App icon: Meta checks the page source and manifest for a PNG
        favicon larger than 52x52 (SVG not supported). The glasses
        launcher wants the icon SAME-ORIGIN at the app root — a remote
@@ -19,7 +23,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="favicon.png">
   <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=12">
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
@@ -75,9 +79,9 @@
     </section>
 
     <footer id="footer">
-      <span>↑↓ select</span><span>←→ tabs</span><span>Enter open</span><span>Esc back</span>
+      <span>↑↓ select</span><span>←→ tabs</span><span>Enter open</span><span>Esc back</span><span id="build">v12</span>
     </footer>
   </div>
-  <script src="app.js"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>
