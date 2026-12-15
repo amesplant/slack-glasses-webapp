@@ -131,6 +131,7 @@ function openDetail() {
   $('compose').hidden = true;
   $('reply-status').hidden = true;
   view = 'detail'; detailFocus = 0; lastViewChange = Date.now();
+  history.pushState({ view: 'detail' }, '');
   $('list-view').hidden = true;
   $('detail-view').hidden = false;
   render();
@@ -162,6 +163,7 @@ function openCompose() {
     return;
   }
   view = 'compose'; composeFocus = 0;
+  history.pushState({ view: 'compose' }, '');
   $('reply-text').value = '';
   $('reply-status').hidden = true;
   $('key-row').hidden = Boolean(localStorage.getItem('slackReplyKey'));
@@ -344,3 +346,8 @@ load();
 // Glanceable means current: refresh once a minute while browsing the
 // list (not while reading a message), preserving filter and focus.
 setInterval(() => { if (view === 'list') load(); }, 60000);
+
+window.addEventListener('popstate', () => {
+  if (view === 'compose') closeCompose();
+  else if (view === 'detail') closeDetail();
+});
