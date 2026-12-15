@@ -52,7 +52,7 @@ function composeFields() {
     : ['reply-text', 'reply-key', 'btn-send', 'btn-cancel'];
 }
 let detailFocus = 0;               // which detail action is focused
-const DETAIL_ACTIONS = ['btn-mark-read', 'btn-reply', 'btn-dismiss', 'btn-back'];
+const DETAIL_ACTIONS = ['btn-read', 'btn-mark-read', 'btn-reply', 'btn-dismiss', 'btn-back'];
 let current = null;                // message shown in detail view
 const readIds = new Set(JSON.parse(localStorage.getItem('slackReadIds') || '[]'));
 function saveReadIds() {
@@ -163,6 +163,7 @@ function openDetail() {
 }
 
 function closeDetail() {
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
   view = 'list'; lastViewChange = Date.now();
   $('detail-view').hidden = true;
   $('list-view').hidden = false;
@@ -177,6 +178,7 @@ function activateDetailAction() {
   if (id === 'btn-mark-read') { markRead(current); closeDetail(); }
   if (id === 'btn-reply') openCompose();
   if (id === 'btn-dismiss') { dismiss(current); closeDetail(); }
+  if (id === 'btn-read') readAloud();
 }
 
 
@@ -264,6 +266,23 @@ async function sendReply() {
   } finally {
     sendingReply = false;
   }
+}
+
+function readAloud() {
+  // Web Speech synthesis, if the glasses webview exposes it. Tap Read
+  // again to stop.
+  const status = $('reply-status');
+  if (!('speechSynthesis' in window)) {
+    status.textContent = 'Read-aloud is not available in this webview.';
+    status.hidden = false;
+    $('compose').hidden = false;
+    return;
+  }
+  if (speechSynthesis.speaking) { speechSynthesis.cancel(); return; }
+  const utter = new SpeechSynthesisUtterance(
+    `${current.author} in ${current.channel}: ${current.text}`);
+  utter.rate = 1.05;
+  speechSynthesis.speak(utter);
 }
 
 function escapeHtml(s) {
