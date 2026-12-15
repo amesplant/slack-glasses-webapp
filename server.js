@@ -125,6 +125,7 @@ function formatTime(ts) {
 // keep-warm check pings every 10 min, and search/history rate limits
 // are per-minute, so uncached polling would throttle itself.
 let inboxCache = { at: 0, value: null };
+const dismissedIds = new Set();
 async function fetchSlackInbox() {
   if (inboxCache.value && Date.now() - inboxCache.at < 45000) {
     return inboxCache.value;
@@ -192,7 +193,7 @@ async function fetchUserInbox(token) {
     const seen = new Set();
     const deduped = found.filter(m => !seen.has(m.id) && seen.add(m.id));
     deduped.sort((a, b) => Number(b.ts) - Number(a.ts));
-    return { messages: deduped.slice(0, 20) };
+    return { messages: deduped.filter(m => !dismissedIds.has(m.id)).slice(0, 20) };
   } catch (err) {
     console.error('live inbox failed:', err.message);
     return { messages: [], error: err.message };
@@ -370,6 +371,38 @@ const server = http.createServer(async (req, res) => {
       } catch (err) {
         return send(502, { ok: false, error: err.message });
       }
+    });
+    return;
+  }
+
+
+  if (url.pathname === '/api/slack/dismiss') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+    if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
+    let raw = '';
+    req.on('data', c => { raw += c; if (raw.length > 50000) req.destroy(); });
+    req.on('end', () => {
+      const send = (code, obj) => {
+        res.writeHead(code, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(obj));
+      };
+      let body = {};
+      try { body = JSON.parse(raw); } catch { return send(400, { ok: false, error: 'bad json' }); }
+      const expected = process.env.REPLY_KEY;
+      if (expected) {
+        const given = Buffer.from(String(body.key || ''));
+        const want = Buffer.from(expected);
+        if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
+          return send(401, { ok: false, error: 'bad key' });
+        }
+      }
+      const ids = Array.isArray(body.ids) ? body.ids.slice(0, 1000) : [];
+      ids.forEach(id => dismissedIds.add(String(id)));
+      inboxCache = { at: 0, value: null };
+      return send(200, { ok: true, dismissed: dismissedIds.size });
     });
     return;
   }

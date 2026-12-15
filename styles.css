@@ -62,7 +62,7 @@ h1 { font-size: 30px; font-weight: 700; flex: 1; }
 .empty { font-size: 22px; color: var(--muted); text-align: center; margin-top: 60px; }
 
 #detail-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-#detail-view[hidden] { display: none; }
+#detail-view[hidden], #header[hidden], .detail-actions[hidden] { display: none; }
 .detail-meta { display: flex; justify-content: space-between; font-size: 18px; color: var(--accent); margin-bottom: 10px; }
 #detail-author { font-size: 28px; margin-bottom: 12px; }
 #detail-text { font-size: 23px; line-height: 1.45; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; margin-bottom: 12px; }

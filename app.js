@@ -41,9 +41,16 @@ let messages = [];
 let filter = 'mentions';           // 'mentions' | 'dms' | 'all'
 let focusIndex = 0;                // index into the *visible* list
 let view = 'list';                 // 'list' | 'detail' | 'compose'
-let composeFocus = 0;
-let lastViewChange = 0;            // debounce double-Enter from one tap              // index into COMPOSE_FIELDS
-const COMPOSE_FIELDS = ['reply-text', 'btn-send', 'btn-cancel'];
+let composeFocus = 0;              // index into composeFields()
+let lastViewChange = 0;            // debounce double-Enter from one tap
+// The one-time reply-key field must be swipe-reachable too, or the
+// first reply dead-ends at "enter your reply key" with no way to
+// focus the field that takes it.
+function composeFields() {
+  return $('key-row').hidden
+    ? ['reply-text', 'btn-send', 'btn-cancel']
+    : ['reply-text', 'reply-key', 'btn-send', 'btn-cancel'];
+}
 let detailFocus = 0;               // which detail action is focused
 const DETAIL_ACTIONS = ['btn-mark-read', 'btn-reply', 'btn-dismiss', 'btn-back'];
 let current = null;                // message shown in detail view
@@ -57,6 +64,20 @@ function dismiss(m) {
   dismissedIds.add(m.id);
   localStorage.setItem('slackDismissedIds', JSON.stringify([...dismissedIds].slice(-1000)));
   messages = messages.filter(x => x.id !== m.id);
+  syncDismissed();
+}
+// The glasses don't reliably persist localStorage across reloads, so
+// dismissals also live on the server, which filters the inbox.
+function syncDismissed() {
+  if (!dismissedIds.size) return;
+  fetch(backendBase() + '/api/slack/dismiss', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      key: localStorage.getItem('slackReplyKey') || '',
+      ids: [...dismissedIds].slice(-1000),
+    }),
+  }).catch(() => {});
 }
 function markRead(m) {
   m.unread = false; readIds.add(m.id); saveReadIds();
@@ -134,13 +155,18 @@ function openDetail() {
   history.pushState({ view: 'detail' }, '');
   $('list-view').hidden = true;
   $('detail-view').hidden = false;
+  $('detail-actions').hidden = false;
+  // Header + tabs eat ~130px of the 600px screen; hiding them in
+  // detail/compose gives long messages that much more reading room.
+  $('header').hidden = true;
   render();
 }
 
 function closeDetail() {
-  view = 'list';
+  view = 'list'; lastViewChange = Date.now();
   $('detail-view').hidden = true;
   $('list-view').hidden = false;
+  $('header').hidden = false;
   render();
 }
 
@@ -155,43 +181,52 @@ function activateDetailAction() {
 
 
 function openCompose() {
+  view = 'compose'; composeFocus = 0; lastViewChange = Date.now();
+  history.pushState({ view: 'compose' }, '');
+  $('reply-text').value = '';
+  $('key-row').hidden = Boolean(localStorage.getItem('slackReplyKey'));
+  // Swap the detail buttons out while composing — showing both rows
+  // pushes Send/Cancel off the bottom of the 600px screen.
+  $('detail-actions').hidden = true;
+  $('compose').hidden = false;
   if (!current.channelId) {
     // Demo/sample message — nowhere real to send.
     $('reply-status').textContent = 'Replies work on live messages only.';
     $('reply-status').hidden = false;
-    $('compose').hidden = false;
-    return;
+  } else {
+    $('reply-status').hidden = true;
   }
-  view = 'compose'; composeFocus = 0;
-  history.pushState({ view: 'compose' }, '');
-  $('reply-text').value = '';
-  $('reply-status').hidden = true;
-  $('key-row').hidden = Boolean(localStorage.getItem('slackReplyKey'));
-  $('compose').hidden = false;
   renderComposeFocus();
 }
 
 function closeCompose() {
-  view = 'detail';
+  view = 'detail'; lastViewChange = Date.now();
   $('compose').hidden = true;
+  $('detail-actions').hidden = false;
   renderDetailFocus();
 }
 
 function renderComposeFocus() {
-  COMPOSE_FIELDS.forEach((id, i) =>
+  const fields = composeFields();
+  if (composeFocus >= fields.length) composeFocus = fields.length - 1;
+  fields.forEach((id, i) =>
     $(id).classList.toggle('focused', view === 'compose' && i === composeFocus));
-  // Focusing the textarea is what summons dictation / handwriting
+  // Focusing a text field is what summons dictation / handwriting
   // input on the glasses.
-  if (view === 'compose' && COMPOSE_FIELDS[composeFocus] === 'reply-text') {
-    $('reply-text').focus();
-  } else if (document.activeElement === $('reply-text')) {
-    $('reply-text').blur();
+  for (const id of ['reply-text', 'reply-key']) {
+    if (view === 'compose' && fields[composeFocus] === id) $(id).focus();
+    else if (document.activeElement === $(id)) $(id).blur();
   }
 }
 
 let sendingReply = false;
 async function sendReply() {
   if (sendingReply) return; // one tap can arrive as two Enters
+  if (!current.channelId) {
+    $('reply-status').textContent = 'Replies work on live messages only.';
+    $('reply-status').hidden = false;
+    return;
+  }
   const text = $('reply-text').value.trim();
   const status = $('reply-status');
   if (!text) { status.textContent = 'Write or dictate a reply first.'; status.hidden = false; return; }
@@ -266,11 +301,11 @@ document.addEventListener('keydown', (e) => {
   } else if (view === 'compose') {
     if (e.key === 'Escape') closeCompose();
     else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-      composeFocus = Math.min(composeFocus + 1, COMPOSE_FIELDS.length - 1); renderComposeFocus();
+      composeFocus = Math.min(composeFocus + 1, composeFields().length - 1); renderComposeFocus();
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
       composeFocus = Math.max(composeFocus - 1, 0); renderComposeFocus();
-    } else if (e.key === 'Enter' && COMPOSE_FIELDS[composeFocus] === 'btn-send') sendReply();
-    else if (e.key === 'Enter' && COMPOSE_FIELDS[composeFocus] === 'btn-cancel') closeCompose();
+    } else if (e.key === 'Enter' && composeFields()[composeFocus] === 'btn-send') sendReply();
+    else if (e.key === 'Enter' && composeFields()[composeFocus] === 'btn-cancel') closeCompose();
   } else {
     if (e.key === 'Escape') closeDetail();
     else if (e.key === 'ArrowRight') { detailFocus = Math.min(detailFocus + 1, DETAIL_ACTIONS.length - 1); renderDetailFocus(); }
@@ -342,6 +377,7 @@ async function load() {
     setTimeout(load, 15000);
   }
 }
+syncDismissed();
 load();
 // Glanceable means current: refresh once a minute while browsing the
 // list (not while reading a message), preserving filter and focus.
