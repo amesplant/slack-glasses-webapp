@@ -225,7 +225,11 @@ document.addEventListener('keydown', (e) => {
   // instead of Enter (Neural Band pinch sends Enter reliably). Treat
   // it as select everywhere except compose, where a tap on the text
   // field is what opens the dictation/handwriting composer.
-  const key = (e.key === 'Unidentified' && view !== 'compose') ? 'Enter' : e.key;
+  // Diagnostic: show the last key the glasses sent, in the footer.
+  const dbg = document.getElementById('key-debug');
+  if (dbg) dbg.textContent = 'key:' + e.key;
+  const SELECT_KEYS = ['Unidentified', ' ', 'Select', 'OK'];
+  const key = (SELECT_KEYS.includes(e.key) && view !== 'compose') ? 'Enter' : e.key;
   e = { ...e, key };
   if (view === 'list') {
     if (e.key === 'ArrowDown') { focusIndex = Math.min(focusIndex + 1, visible().length - 1); render(); }
