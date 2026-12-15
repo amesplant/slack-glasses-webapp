@@ -80,6 +80,27 @@ async function userName(token, userId) {
   } catch { return userId; }
 }
 
+// Slack message text is mrkdwn with raw entity markup — <@U123> for a
+// user mention, <#C123|channel>, <https://…|label> for links. On the
+// glasses that reads as gibberish ("Message to <@U0A71NPMALB>"), so
+// resolve it to plain text: @Display Name, #channel, the link label.
+async function cleanText(token, text) {
+  let out = String(text || '');
+  const userIds = [...out.matchAll(/<@([A-Z0-9]+)(?:\|[^>]*)?>/g)].map(m => m[1]);
+  const names = new Map();
+  for (const id of [...new Set(userIds)]) names.set(id, await userName(token, id));
+  out = out
+    .replace(/<@([A-Z0-9]+)(?:\|([^>]*))?>/g, (_, id, label) => `@${label || names.get(id) || id}`)
+    .replace(/<#([A-Z0-9]+)(?:\|([^>]*))?>/g, (_, id, label) => `#${label || id}`)
+    .replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g, (_, label) => label || '@group')
+    .replace(/<!(channel|here|everyone)(?:\|[^>]*)?>/g, '@$1')
+    .replace(/<(https?:[^|>]+)\|([^>]+)>/g, '$2')
+    .replace(/<(https?:[^>]+)>/g, '$1')
+    .replace(/<mailto:([^|>]+)(?:\|([^>]+))?>/g, (_, addr, label) => label || addr)
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  return out;
+}
+
 function formatTime(ts) {
   const d = new Date(Number(ts) * 1000);
   // Render runs in UTC; show times in Ames's timezone (override with
@@ -127,7 +148,7 @@ async function fetchSlackInbox() {
         found.push({
           id: `${conv.id}:${m.ts}`, kind: conv.is_im ? 'dm' : 'mention',
           channel: conv.is_im ? 'DM' : `#${conv.name || 'channel'}`,
-          author: await userName(token, m.user), text: m.text, time: formatTime(m.ts),
+          author: await userName(token, m.user), text: await cleanText(token, m.text), time: formatTime(m.ts),
           ts: m.ts, unread: true,
         });
       }
@@ -137,7 +158,7 @@ async function fetchSlackInbox() {
       if (!found.some(m => m.id === `${e.channel}:${e.ts}`)) {
         found.push({ id: `${e.channel}:${e.ts}`, kind: e.kind,
           channel: e.kind === 'dm' ? 'DM' : `#${e.channel}`,
-          author: await userName(token, e.user), text: e.text,
+          author: await userName(token, e.user), text: await cleanText(token, e.text),
           time: formatTime(e.ts), ts: e.ts, unread: true });
       }
     }
