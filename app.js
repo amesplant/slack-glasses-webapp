@@ -40,11 +40,18 @@ const SAMPLE_MESSAGES = [
 let messages = [];
 let filter = 'mentions';           // 'mentions' | 'dms' | 'all'
 let focusIndex = 0;                // index into the *visible* list
-let view = 'list';                 // 'list' | 'detail'
+let view = 'list';                 // 'list' | 'detail' | 'compose'
+let composeFocus = 0;              // index into COMPOSE_FIELDS
+const COMPOSE_FIELDS = ['reply-text', 'btn-send', 'btn-cancel'];
 let detailFocus = 0;               // which detail action is focused
 const DETAIL_ACTIONS = ['btn-mark-read', 'btn-reply', 'btn-back'];
 let current = null;                // message shown in detail view
-const readIds = new Set();         // locally marked read; survives refresh
+const readIds = new Set(JSON.parse(localStorage.getItem('slackReadIds') || '[]'));
+function saveReadIds() {
+  // Keep the stored set bounded; ids are channel:ts strings.
+  localStorage.setItem('slackReadIds', JSON.stringify([...readIds].slice(-500)));
+}
+function markRead(m) { m.unread = false; readIds.add(m.id); saveReadIds(); }
 let hasServerData = false;         // true once the companion server answered
 
 const $ = (id) => document.getElementById(id);
@@ -93,7 +100,8 @@ function openDetail() {
   $('detail-time').textContent = current.time;
   $('detail-author').textContent = current.author;
   $('detail-text').textContent = current.text;
-  $('reply-note').hidden = true;
+  $('compose').hidden = true;
+  $('reply-status').hidden = true;
   view = 'detail'; detailFocus = 0;
   $('list-view').hidden = true;
   $('detail-view').hidden = false;
@@ -111,8 +119,80 @@ function activateDetailAction() {
   if (!current) return;
   const id = DETAIL_ACTIONS[detailFocus];
   if (id === 'btn-back') closeDetail();
-  if (id === 'btn-mark-read') { current.unread = false; readIds.add(current.id); closeDetail(); }
-  if (id === 'btn-reply') { $('reply-note').hidden = false; }
+  if (id === 'btn-mark-read') { markRead(current); closeDetail(); }
+  if (id === 'btn-reply') openCompose();
+}
+
+
+function openCompose() {
+  if (!current.channelId) {
+    // Demo/sample message — nowhere real to send.
+    $('reply-status').textContent = 'Replies work on live messages only.';
+    $('reply-status').hidden = false;
+    $('compose').hidden = false;
+    return;
+  }
+  view = 'compose'; composeFocus = 0;
+  $('reply-text').value = '';
+  $('reply-status').hidden = true;
+  $('key-row').hidden = Boolean(localStorage.getItem('slackReplyKey'));
+  $('compose').hidden = false;
+  renderComposeFocus();
+}
+
+function closeCompose() {
+  view = 'detail';
+  $('compose').hidden = true;
+  renderDetailFocus();
+}
+
+function renderComposeFocus() {
+  COMPOSE_FIELDS.forEach((id, i) =>
+    $(id).classList.toggle('focused', view === 'compose' && i === composeFocus));
+  // Focusing the textarea is what summons dictation / handwriting
+  // input on the glasses.
+  if (view === 'compose' && COMPOSE_FIELDS[composeFocus] === 'reply-text') {
+    $('reply-text').focus();
+  } else if (document.activeElement === $('reply-text')) {
+    $('reply-text').blur();
+  }
+}
+
+async function sendReply() {
+  const text = $('reply-text').value.trim();
+  const status = $('reply-status');
+  if (!text) { status.textContent = 'Write or dictate a reply first.'; status.hidden = false; return; }
+  let key = localStorage.getItem('slackReplyKey');
+  if (!key) {
+    key = $('reply-key').value.trim();
+    if (!key) { status.textContent = 'Enter your reply key (one-time).'; status.hidden = false; return; }
+    localStorage.setItem('slackReplyKey', key);
+  }
+  status.textContent = 'Sending…'; status.hidden = false;
+  try {
+    const res = await fetch(backendBase() + '/api/slack/reply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        key, text, channel: current.channelId,
+        // Mentions get a threaded reply; DMs get a plain message.
+        ...(current.kind === 'mention' ? { thread_ts: current.ts } : {}),
+      }),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'send failed');
+    status.textContent = 'Sent ✓';
+    markRead(current);
+    setTimeout(closeDetail, 900);
+  } catch (err) {
+    if (String(err.message).includes('bad key')) {
+      localStorage.removeItem('slackReplyKey');
+      $('key-row').hidden = false;
+      status.textContent = 'That key was rejected — re-enter it.';
+    } else {
+      status.textContent = 'Could not send: ' + err.message;
+    }
+  }
 }
 
 function escapeHtml(s) {
@@ -132,6 +212,14 @@ document.addEventListener('keydown', (e) => {
       filter = order[i]; focusIndex = 0; render();
     }
     else if (e.key === 'Enter') openDetail();
+  } else if (view === 'compose') {
+    if (e.key === 'Escape') closeCompose();
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+      composeFocus = Math.min(composeFocus + 1, COMPOSE_FIELDS.length - 1); renderComposeFocus();
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+      composeFocus = Math.max(composeFocus - 1, 0); renderComposeFocus();
+    } else if (e.key === 'Enter' && COMPOSE_FIELDS[composeFocus] === 'btn-send') sendReply();
+    else if (e.key === 'Enter' && COMPOSE_FIELDS[composeFocus] === 'btn-cancel') closeCompose();
   } else {
     if (e.key === 'Escape') closeDetail();
     else if (e.key === 'ArrowRight') { detailFocus = Math.min(detailFocus + 1, DETAIL_ACTIONS.length - 1); renderDetailFocus(); }
@@ -144,23 +232,26 @@ document.querySelectorAll('.tab').forEach(t =>
   t.addEventListener('click', () => { filter = t.dataset.filter; focusIndex = 0; view = 'list'; closeDetail(); render(); }));
 DETAIL_ACTIONS.forEach((id, i) =>
   $(id).addEventListener('click', () => { detailFocus = i; activateDetailAction(); }));
+$('btn-send').addEventListener('click', sendReply);
+$('btn-cancel').addEventListener('click', closeCompose);
 
 // ---------- Data ----------
 // The glasses page is hosted on GitHub Pages, the inbox API lives on
 // the companion server. Point the app at it once with ?backend=https://…
 // in the Web App URL — it's remembered in local storage after that.
 // With no backend configured it tries the same origin (local dev).
-function inboxUrl() {
+function backendBase() {
   try {
     const qs = new URLSearchParams(location.search);
     const fromQs = qs.get('backend');
     if (fromQs) localStorage.setItem('slackBackend', fromQs);
     const base = fromQs || localStorage.getItem('slackBackend') || 'https://slack-glasses-server.onrender.com';
-    return base ? base.replace(/\/$/, '') + '/api/slack/inbox' : '/api/slack/inbox';
+    return base.replace(/\/$/, '');
   } catch {
-    return '/api/slack/inbox';
+    return '';
   }
 }
+function inboxUrl() { return backendBase() + '/api/slack/inbox'; }
 
 async function load() {
   try {

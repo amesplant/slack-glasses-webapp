@@ -77,3 +77,13 @@ h1 { font-size: 30px; font-weight: 700; flex: 1; }
   display: flex; justify-content: space-between;
   font-size: 15px; color: #666; padding-top: 10px;
 }
+
+#compose { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+#compose[hidden] { display: none; }
+.compose-label { font-size: 17px; color: var(--accent); font-weight: 600; }
+#reply-text, #reply-key {
+  width: 100%; background: var(--row); color: var(--text);
+  border: 2px solid #333; border-radius: 12px; padding: 14px;
+  font-size: 22px; font-family: inherit; resize: none;
+}
+#reply-text.focused, #reply-key.focused { outline: 3px solid var(--focus); outline-offset: 2px; }

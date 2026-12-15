@@ -160,7 +160,7 @@ async function fetchUserInbox(token) {
         channel: m.channel.is_im ? 'DM' : `#${m.channel.name || 'channel'}`,
         author: await userName(token, m.user),
         text: await cleanText(token, m.text), time: formatTime(m.ts),
-        ts: m.ts, unread: true,
+        channelId: m.channel.id, ts: m.ts, unread: true,
       });
     }
 
@@ -184,7 +184,7 @@ async function fetchUserInbox(token) {
           id: `${conv.id}:${m.ts}`, kind: 'dm', channel: 'DM',
           author: await userName(token, m.user),
           text: await cleanText(token, m.text), time: formatTime(m.ts),
-          ts: m.ts, unread: true,
+          channelId: conv.id, ts: m.ts, unread: true,
         });
       }
     }
@@ -192,7 +192,7 @@ async function fetchUserInbox(token) {
     const seen = new Set();
     const deduped = found.filter(m => !seen.has(m.id) && seen.add(m.id));
     deduped.sort((a, b) => Number(b.ts) - Number(a.ts));
-    return { messages: deduped.slice(0, 20).map(({ ts, ...m }) => m) };
+    return { messages: deduped.slice(0, 20) };
   } catch (err) {
     console.error('live inbox failed:', err.message);
     return { messages: [], error: err.message };
@@ -276,6 +276,59 @@ const server = http.createServer(async (req, res) => {
       'Access-Control-Allow-Origin': '*',
     });
     res.end(JSON.stringify({ live: LIVE, messages, ...(error ? { error } : {}) }));
+    return;
+  }
+
+
+  if (url.pathname === '/api/slack/reply') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+    if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
+    let raw = '';
+    req.on('data', c => { raw += c; if (raw.length > 10000) req.destroy(); });
+    req.on('end', async () => {
+      const send = (code, obj) => {
+        res.writeHead(code, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(obj));
+      };
+      const expected = process.env.REPLY_KEY;
+      if (!expected || !process.env.SLACK_USER_TOKEN) {
+        return send(503, { ok: false, error: 'reply not configured' });
+      }
+      let body = {};
+      try { body = JSON.parse(raw); } catch { return send(400, { ok: false, error: 'bad json' }); }
+      const given = Buffer.from(String(body.key || ''));
+      const want = Buffer.from(expected);
+      if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
+        return send(401, { ok: false, error: 'bad key' });
+      }
+      const text = String(body.text || '').trim();
+      const channel = String(body.channel || '');
+      if (!text || !/^[CDG][A-Z0-9]+$/.test(channel)) {
+        return send(400, { ok: false, error: 'missing text or channel' });
+      }
+      try {
+        const params = { channel, text };
+        if (body.thread_ts) params.thread_ts = String(body.thread_ts);
+        const qs = new URLSearchParams(params);
+        const r = await fetch('https://slack.com/api/chat.postMessage', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${process.env.SLACK_USER_TOKEN}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: qs,
+        });
+        const data = await r.json();
+        if (!data.ok) return send(502, { ok: false, error: data.error || 'slack error' });
+        inboxCache = { at: 0, value: null }; // next poll sees fresh state
+        return send(200, { ok: true });
+      } catch (err) {
+        return send(502, { ok: false, error: err.message });
+      }
+    });
     return;
   }
 

@@ -59,10 +59,19 @@
         <button id="btn-reply" class="action focusable">Reply…</button>
         <button id="btn-back" class="action focusable">← Back</button>
       </div>
-      <p id="reply-note" class="reply-note" hidden>
-        Reply uses glasses dictation in the live Slack build.
-        This prototype records your intent locally only — nothing is sent.
-      </p>
+      <div id="compose" hidden>
+        <label class="compose-label" for="reply-text">Reply</label>
+        <textarea id="reply-text" rows="3" placeholder="Dictate or write your reply…"></textarea>
+        <div id="key-row" hidden>
+          <label class="compose-label" for="reply-key">Reply key (one-time setup)</label>
+          <input id="reply-key" type="text" autocomplete="off" placeholder="Key from Render REPLY_KEY">
+        </div>
+        <div class="detail-actions">
+          <button id="btn-send" class="action focusable">Send</button>
+          <button id="btn-cancel" class="action focusable">Cancel</button>
+        </div>
+        <p id="reply-status" class="reply-note" hidden></p>
+      </div>
     </section>
 
     <footer id="footer">
