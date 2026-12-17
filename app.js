@@ -101,6 +101,7 @@ function visible() {
   const live = messages.filter(m => !dismissedIds.has(m.id));
   if (filter === 'mentions') return live.filter(m => m.kind === 'mention');
   if (filter === 'dms') return live.filter(m => m.kind === 'dm');
+  if (filter === 'channels') return live.filter(m => m.kind === 'channel');
   return live;
 }
 

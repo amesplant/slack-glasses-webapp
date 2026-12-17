@@ -165,6 +165,34 @@ async function fetchUserInbox(token) {
       });
     }
 
+    // Watched channels: any recent post in channels Ames listed in
+    // WATCH_CHANNELS (comma-separated names, # optional). Uses the
+    // existing search:read scope — no extra Slack approval needed.
+    // Only the last 48h, so quiet channels don't flood the inbox
+    // with stale posts.
+    const watch = (process.env.WATCH_CHANNELS || '')
+      .split(',').map(c => c.trim().replace(/^#/, '')).filter(Boolean);
+    const cutoff = Date.now() / 1000 - 48 * 3600;
+    for (const name of watch) {
+      try {
+        const search = await slackApi('search.messages', token, {
+          query: `in:#${name}`, sort: 'timestamp', sort_dir: 'desc', count: '10',
+        });
+        for (const m of search.messages?.matches || []) {
+          if (!m.text || m.user === me || Number(m.ts) < cutoff) continue;
+          found.push({
+            id: `${m.channel.id}:${m.ts}`, kind: 'channel',
+            channel: `#${m.channel.name || name}`,
+            author: await userName(token, m.user),
+            text: await cleanText(token, m.text), time: formatTime(m.ts),
+            channelId: m.channel.id, ts: m.ts, unread: true,
+          });
+        }
+      } catch (err) {
+        console.error(`watch #${name} skipped:`, err.message);
+      }
+    }
+
     // His DMs: recent messages from the other person in each IM.
     const list = await slackApi('conversations.list', token, {
       types: 'im', exclude_archived: 'true', limit: '100',
@@ -193,7 +221,7 @@ async function fetchUserInbox(token) {
     const seen = new Set();
     const deduped = found.filter(m => !seen.has(m.id) && seen.add(m.id));
     deduped.sort((a, b) => Number(b.ts) - Number(a.ts));
-    return { messages: deduped.filter(m => !dismissedIds.has(m.id)).slice(0, 20) };
+    return { messages: deduped.filter(m => !dismissedIds.has(m.id)).slice(0, 30) };
   } catch (err) {
     console.error('live inbox failed:', err.message);
     return { messages: [], error: err.message };
