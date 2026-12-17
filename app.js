@@ -269,8 +269,10 @@ async function sendReply() {
 }
 
 function readAloud() {
-  // Web Speech synthesis, if the glasses webview exposes it. Tap Read
-  // again to stop.
+  // Meta documents a supported subset of speechSynthesis for concise
+  // content through the glasses speaker, so queue the message in
+  // short sentence-sized chunks instead of one long utterance.
+  // Tap Read again to stop.
   const status = $('reply-status');
   if (!('speechSynthesis' in window)) {
     status.textContent = 'Read-aloud is not available in this webview.';
@@ -278,11 +280,29 @@ function readAloud() {
     $('compose').hidden = false;
     return;
   }
-  if (speechSynthesis.speaking) { speechSynthesis.cancel(); return; }
-  const utter = new SpeechSynthesisUtterance(
-    `${current.author} in ${current.channel}: ${current.text}`);
-  utter.rate = 1.05;
-  speechSynthesis.speak(utter);
+  if (speechSynthesis.speaking || speechSynthesis.pending) {
+    speechSynthesis.cancel();
+    return;
+  }
+  const spoken = `${current.author} in ${current.channel}: ${current.text}`
+    .replace(/https?:\/\/\S+/g, 'link')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const chunks = [];
+  let rest = spoken;
+  while (rest.length > 180) {
+    let cut = rest.lastIndexOf('. ', 180);
+    if (cut < 60) cut = rest.lastIndexOf(' ', 180);
+    if (cut < 60) cut = 180;
+    chunks.push(rest.slice(0, cut + 1).trim());
+    rest = rest.slice(cut + 1).trim();
+  }
+  if (rest) chunks.push(rest);
+  for (const chunk of chunks) {
+    const utter = new SpeechSynthesisUtterance(chunk);
+    utter.rate = 1.05;
+    speechSynthesis.speak(utter);
+  }
 }
 
 function escapeHtml(s) {
