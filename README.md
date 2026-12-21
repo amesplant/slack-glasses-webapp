@@ -263,6 +263,77 @@ Each call costs money, so the server limits it. The limit counts every transcrip
 
 The OpenAI call uses `POST https://api.openai.com/v1/audio/transcriptions` with `response_format=json`. The server gives it 20 seconds to answer. OpenAI documents the endpoint at https://developers.openai.com/api/docs/guides/speech-to-text.
 
+## Teamwork requests
+
+The G2 glasses app shows the Teamwork comments that wait for your answer. `GET /api/teamwork/requests` returns them. The server only reads from Teamwork. It never writes.
+
+### What counts as a request
+
+A comment is a request when all of these are true:
+
+1. It is a comment on a task.
+2. It mentions you. The comment has a link with `data-mention` to `/people/<your id>` or `/app/people/<your id>`, or its text has `@First Last` or `@First`.
+3. Someone else wrote it, in the last 7 days.
+4. You have not commented on the same task since.
+5. The mention does not only copy you in. A mention that has `cc` in the 20 characters before it does not count. A comment that is only `cc` and a list of names does not count either.
+
+If a comment has no body text at all, the server trusts the Teamwork filter and keeps the comment. It adds the warning `mention not confirmed`.
+
+### Route
+
+Send the key in the `X-Reply-Key` header. The key is `REPLY_KEY`, the same one `/api/day` uses. The server reads `TEAMWORK_TOKEN`, `TEAMWORK_SITE`, and `TEAMWORK_USER_ID` the way "My day API" describes. `OPTIONS` answers the browser preflight like `/api/day` does.
+
+| Status | Meaning |
+|---|---|
+| 200 | The list, as shown below. |
+| 401 | The key is wrong. |
+| 502 | Teamwork failed. The body is `{ "ok": false, "error": "<short message>" }`. The message never holds the token. |
+| 503 | `REPLY_KEY` or `TEAMWORK_TOKEN` is not set. |
+
+```json
+{
+  "ok": true,
+  "fetchedAt": "2026-12-21T18:00:00.000Z",
+  "windowDays": 7,
+  "count": 1,
+  "items": [
+    {
+      "id": "1234567",
+      "taskId": "7654321",
+      "project": "BAMPFA",
+      "task": "Review the header",
+      "from": "Priya Shah",
+      "at": "2026-12-20T15:30:00.000Z",
+      "ageDays": 1,
+      "text": "@Ames Plant can you answer this?",
+      "url": "https://fueled.teamwork.com/app/tasks/7654321?c=1234567"
+    }
+  ],
+  "warnings": []
+}
+```
+
+- `items` is sorted oldest first by `at` and holds at most 15 items. `count` is the full number of open requests, so it can be larger than `items.length`.
+- `ageDays` counts calendar days from `at` to today. It is 0 for today. The server reads the days in `DISPLAY_TIME_ZONE`, which is `America/Chicago` when unset.
+- `text` is the comment as plain text. The server removes HTML and collapses whitespace. It cuts the text at 700 characters and ends it with `…`.
+- `warnings` holds short strings: `mention not confirmed`, `own comments truncated`, and `mention search truncated`.
+
+### Teamwork calls and cache
+
+The server makes at most 3 GET calls to `https://<TEAMWORK_SITE>/projects/api/v3/comments.json`, each with an 8 second limit and Basic auth built from the token.
+
+1. Mentions, up to 2 pages of 50: `notifiedUserIds=<id>&updatedAfter=<7 days ago>&orderBy=date&orderMode=desc&pageSize=50&include=users,tasks,projects`. Page 2 adds `page=2`.
+2. Your own comments, 1 page of 100: `userIds=<id>&updatedAfter=<7 days ago>&pageSize=100`.
+
+The server keeps the result for 60 seconds. It does not keep an error. Reads at the same moment share one set of calls. The code is in `teamwork-requests.js`.
+
+### What it does not cover
+
+- Teamwork Chat and Teamwork Desk are not available on this Teamwork plan, so the route does not read them.
+- Tasks assigned to you are not used. Only comments that mention you count.
+- The route does not reply to comments. The glasses app shows the list and nothing more.
+- The field names come from the Teamwork docs. They are not yet checked against live data. The code accepts `postedBy` or `createdBy`, `postedDateTime` or `createdAt`, and `htmlBody`, `html`, or `body`.
+
 ## Files
 
 | File | What it is |
@@ -270,10 +341,12 @@ The OpenAI call uses `POST https://api.openai.com/v1/audio/transcriptions` with 
 | `index.html` | 600×600 app shell, list + detail views |
 | `styles.css` | Display-first styling: black bg, ≥88px rows, big type |
 | `app.js` | D-pad/Neural Band key handling, filters, data loading with sample fallback |
-| `server.js` | Zero-dependency server: static files, `/api/slack/inbox`, `/slack/events` webhook, `/api/day` routes, `/api/transcribe` |
+| `server.js` | Zero-dependency server: static files, `/api/slack/inbox`, `/slack/events` webhook, `/api/day` routes, `/api/teamwork/requests`, `/api/transcribe` |
 | `day.js` | "My day" logic: snapshot validation, Teamwork fetch, merge math |
+| `teamwork-requests.js` | Teamwork requests logic: finds unanswered mentions, filters, cache |
 | `transcribe.js` | Voice transcription logic: WAV checks, OpenAI call, rate limit |
 | `test/transcribe.test.js` | Tests for `transcribe.js` and the `/api/transcribe` route. Run `npm test`. |
+| `test/teamwork-requests.test.js` | Tests for `teamwork-requests.js` and the `/api/teamwork/requests` route. Run `npm test`. |
 | `test/day.test.js` | Tests for `day.js` and the `/api/day` routes. Run `npm test`. |
 | `scheduled/` | Prompt, post script, and setup guide for the My day snapshot task |
 | `test/snapshot-storage.test.js` | Tests for saving and restoring the snapshot. Run `npm test`. |

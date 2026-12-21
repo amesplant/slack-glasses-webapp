@@ -27,6 +27,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { createDayService } = require('./day');
+const { createTeamworkRequestsService } = require('./teamwork-requests');
 const { createDismissedStore } = require('./dismissed-store');
 const { createTranscribeService, MAX_BODY_BYTES: TRANSCRIBE_MAX_BODY_BYTES } = require('./transcribe');
 
@@ -315,6 +316,11 @@ const dayService = createDayService({
   log: msg => console.error(`my-day: ${msg}`),
 });
 
+// Teamwork requests (see teamwork-requests.js and the README section "Teamwork requests").
+const requestsService = createTeamworkRequestsService({
+  log: msg => console.error(`teamwork-requests: ${msg}`),
+});
+
 const DAY_SNAPSHOT_MAX_BYTES = 64 * 1024;
 
 // Voice replies (see transcribe.js and the README section "Voice transcription").
@@ -540,6 +546,23 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (url.pathname === '/api/teamwork/requests') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Reply-Key');
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+    if (req.method !== 'GET') { res.writeHead(405); res.end(); return; }
+    try {
+      const auth = checkKey(req.headers['x-reply-key']);
+      if (auth === 'unset') return sendJson(res, 503, { ok: false, error: 'not configured' });
+      if (auth !== 'ok') return sendJson(res, 401, { ok: false, error: 'bad key' });
+      const out = await requestsService.getRequests();
+      return sendJson(res, out.status, out.body);
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: 'server error' });
+    }
+  }
+
   // Voice transcription. The client sends the key in the JSON body, so the
   // preflight needs only Content-Type.
   if (url.pathname === '/api/transcribe') {
@@ -603,4 +626,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, dayService, transcribeService };
+module.exports = { server, dayService, transcribeService, requestsService };
