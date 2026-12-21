@@ -26,6 +26,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { createDayService } = require('./day');
 
 const PORT = process.env.PORT || 8080;
 const ROOT = __dirname;
@@ -293,6 +294,46 @@ function verifySlackSignature(req, rawBody) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+// ---- "My day" (see day.js and the README section "My day API") ----
+
+// Compares a key against REPLY_KEY. Returns 'ok', 'bad', or 'unset'.
+// Both values are hashed first, so the comparison always sees 32 bytes.
+function checkKey(provided) {
+  const expected = process.env.REPLY_KEY;
+  if (!expected) return 'unset';
+  const digest = v => crypto.createHash('sha256').update(String(v || '')).digest();
+  return crypto.timingSafeEqual(digest(provided), digest(expected)) ? 'ok' : 'bad';
+}
+
+const dayService = createDayService({
+  log: msg => console.error(`my-day: teamwork fetch failed: ${msg}`),
+});
+
+const DAY_SNAPSHOT_MAX_BYTES = 64 * 1024;
+
+// Reads a request body up to a byte limit. Resolves to { raw } or { tooLarge: true }.
+function readBody(req, limit) {
+  return new Promise(resolve => {
+    if (Number(req.headers['content-length']) > limit) return resolve({ tooLarge: true });
+    const chunks = [];
+    let size = 0;
+    let done = false;
+    req.on('data', c => {
+      if (done) return;
+      size += c.length;
+      if (size > limit) { done = true; return resolve({ tooLarge: true }); }
+      chunks.push(c);
+    });
+    req.on('end', () => { if (!done) { done = true; resolve({ raw: Buffer.concat(chunks).toString('utf8') }); } });
+    req.on('error', () => { if (!done) { done = true; resolve({ tooLarge: true }); } });
+  });
+}
+
+function sendJson(res, code, obj, extraHeaders = {}) {
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...extraHeaders });
+  res.end(JSON.stringify(obj));
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
@@ -435,6 +476,53 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // The day routes sit before the static-file fallback. The snapshot lives
+  // in memory only, so no file serves it.
+  if (url.pathname === '/api/day/snapshot') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+    if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
+    try {
+      const { raw, tooLarge } = await readBody(req, DAY_SNAPSHOT_MAX_BYTES);
+      if (tooLarge) {
+        res.on('finish', () => req.destroy());
+        return sendJson(res, 413, { ok: false, error: 'body too large' }, { Connection: 'close' });
+      }
+      if (checkKey('') === 'unset') return sendJson(res, 503, { ok: false, error: 'not configured' });
+      let body;
+      try { body = JSON.parse(raw); } catch { return sendJson(res, 400, { ok: false, error: 'bad json' }); }
+      if (!body || typeof body !== 'object') return sendJson(res, 400, { ok: false, error: 'bad json' });
+      if (checkKey(body.key) !== 'ok') return sendJson(res, 401, { ok: false, error: 'bad key' });
+      const result = dayService.ingestSnapshot(body);
+      if (!result.ok) {
+        return sendJson(res, 400, {
+          ok: false, error: `invalid ${result.field}: ${result.message}`, field: result.field,
+        });
+      }
+      return sendJson(res, 200, { ok: true, snapshotAt: result.snapshotAt });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: 'server error' });
+    }
+  }
+
+  if (url.pathname === '/api/day') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Reply-Key');
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+    if (req.method !== 'GET') { res.writeHead(405); res.end(); return; }
+    try {
+      const auth = checkKey(req.headers['x-reply-key']);
+      if (auth === 'unset') return sendJson(res, 503, { ok: false, error: 'not configured' });
+      if (auth !== 'ok') return sendJson(res, 401, { ok: false, error: 'bad key' });
+      return sendJson(res, 200, await dayService.getDay());
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: 'server error' });
+    }
+  }
+
   if (url.pathname === '/slack/events' && req.method === 'POST') {
     let raw = '';
     req.on('data', c => raw += c);
@@ -470,6 +558,11 @@ const server = http.createServer(async (req, res) => {
   fs.createReadStream(full).pipe(res);
 });
 
-server.listen(PORT, () => {
-  console.log(`Slack glasses app: http://localhost:${PORT}  (live Slack: ${LIVE})`);
-});
+// Tests require this file and listen on their own port.
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`Slack glasses app: http://localhost:${PORT}  (live Slack: ${LIVE})`);
+  });
+}
+
+module.exports = { server, dayService };

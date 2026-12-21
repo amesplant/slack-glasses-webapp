@@ -75,6 +75,121 @@ SLACK_BOT_TOKEN=xoxb-... SLACK_SIGNING_SECRET=... node server.js
 Signature verification for `/slack/events` is already
 implemented in `server.js`.
 
+## My day API
+
+The G2 glasses app shows hours worked against hours allocated for each project. Two routes serve it. A Claude scheduled task posts a snapshot each morning. The glasses read a merged view every time they launch or refresh.
+
+The snapshot holds allocations, leave, and the calendar. The server fetches hours logged live from Teamwork on each read and merges them in. State lives in memory only. A restart on Render clears the snapshot, so the next morning post (or a manual post) restores it.
+
+### Environment variables
+
+| Name | Required | Default | What it is |
+|---|---|---|---|
+| `REPLY_KEY` | yes | none | Shared key for both routes. With no value, both routes answer 503. |
+| `TEAMWORK_TOKEN` | no | none | Personal Teamwork API token. With no value, hours are `null` and the response warns "Teamwork not configured". |
+| `TEAMWORK_SITE` | no | `fueled.teamwork.com` | Teamwork host. |
+| `TEAMWORK_USER_ID` | no | `333652` | Teamwork user whose time logs count. |
+
+Set the values in the Render dashboard or your shell. Do not commit them. The server never logs the token and never returns it.
+
+### Routes
+
+`POST /api/day/snapshot` stores a snapshot. Send JSON with the snapshot fields below plus `key`, which must equal `REPLY_KEY`. The body limit is 64 KB.
+
+| Status | Meaning |
+|---|---|
+| 200 | `{ "ok": true, "snapshotAt": "<ISO time>" }` |
+| 400 | Bad JSON or an invalid snapshot. The body names the field, for example `{ "ok": false, "error": "invalid rows[0].label: must be at most 24 characters", "field": "rows[0].label" }`. |
+| 401 | The key is wrong. |
+| 413 | The body is over 64 KB. |
+| 503 | `REPLY_KEY` is not set. |
+
+`GET /api/day` returns the merged view. Send the key in the `X-Reply-Key` header. `OPTIONS /api/day` answers the browser preflight and allows the headers `Content-Type, X-Reply-Key` and the methods `GET, OPTIONS` from any origin. A valid key always gets HTTP 200 with a body, even when there is no snapshot or Teamwork fails. Problems appear in `warnings`. A wrong key gets 401. A missing `REPLY_KEY` gets 503.
+
+Both routes answer before the static-file fallback. No file serves the snapshot.
+
+### Snapshot fields
+
+```json
+{
+  "key": "<REPLY_KEY>",
+  "weekStart": "2026-12-21",
+  "timeZone": "America/Chicago",
+  "generatedAt": "2026-12-21T12:45:00Z",
+  "workingDays": ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"],
+  "leaveDates": ["2026-12-25"],
+  "dayHours": { "2026-12-21": 9, "2026-12-22": 9, "2026-12-23": 9, "2026-12-24": 9 },
+  "rows": [
+    { "id": "bampfa", "label": "BAMPFA", "group": "project", "allocated": 16, "perDay": 4, "teamworkProjectIds": [465001] },
+    { "id": "internal", "label": "Company/Internal", "group": "overhead", "planned": 4, "teamworkProjectIds": [465538] },
+    { "id": "investments", "label": "Investments", "group": "investment", "planned": 1.5, "teamworkProjectIds": [] }
+  ],
+  "events": [
+    { "date": "2026-12-21", "start": "09:30", "end": "10:00", "title": "Team sync", "category": "internal", "rsvp": "accepted" }
+  ]
+}
+```
+
+- `weekStart` is a Monday. All dates are `YYYY-MM-DD`.
+- `timeZone` is an IANA name. The server uses it to decide which day each time log belongs to, and what "today" is.
+- `rows` has 1 to 20 items. `id` is unique. `label` has at most 24 characters. `group` is `project`, `overhead`, or `investment`. The numbers are finite and 0 or more. `teamworkProjectIds` is an array of numbers and may be empty.
+- `events` is optional, with at most 100 items. The server keeps only the fields shown. `rsvp` is optional and is `accepted`, `needsAction`, or `tentative`. A missing `rsvp` counts as `accepted`.
+- Unknown fields are dropped.
+
+### Merged view
+
+```json
+{
+  "weekStart": "2026-12-21",
+  "timeZone": "America/Chicago",
+  "today": "2026-12-21",
+  "snapshotAt": "2026-12-21T12:46:00.000Z",
+  "hoursAt": "2026-12-21T18:00:00.000Z",
+  "stale": false,
+  "rows": [
+    {
+      "id": "bampfa", "label": "BAMPFA", "group": "project",
+      "target": 16, "kind": "allocated",
+      "logged": 2.75, "remaining": 13.25, "loggedToday": 2.25,
+      "daily": [{ "date": "2026-12-21", "logged": 2.25 }]
+    }
+  ],
+  "totals": { "target": 25.5, "logged": 4.08, "remaining": 21.42 },
+  "day": {
+    "date": "2026-12-21", "working": true, "loggedHours": 5.58, "hoursLeft": 3.42,
+    "events": [{ "date": "2026-12-21", "start": "09:30", "end": "10:00", "title": "Team sync", "category": "internal", "rsvp": "accepted" }]
+  },
+  "needsReply": [{ "date": "2026-12-22", "start": "11:00", "end": "11:30", "title": "Planning" }],
+  "needsReplyCount": 1,
+  "warnings": []
+}
+```
+
+How the server computes each field:
+
+- `target` is `allocated` when the row has it, and `planned` otherwise. `kind` says which one. A row with neither has `target` of `null`.
+- `logged` is the sum of Teamwork minutes for the row's project IDs, divided by 60 and rounded to 2 decimals. `remaining` is `target - logged`, never below 0.
+- `daily` lists all seven days of the week, Monday first. `loggedToday` is the entry for `today`.
+- When hours are unavailable, `logged`, `remaining`, and `loggedToday` are `null` and `daily` is empty.
+- `totals` add up the rows that have a value.
+- `day.working` is true when `today` is in `workingDays` and not in `leaveDates`. `day.hoursLeft` is `dayHours[today]` minus `day.loggedHours`, never below 0. It is 0 on a day off, and `null` when hours are unavailable.
+- `day.loggedHours` counts all hours logged today, including projects that no row claims.
+- `day.events` holds today's events only. Each one has an `rsvp` value.
+- `needsReply` lists events with `rsvp` of `needsAction`, dated today or later in `timeZone`. It is sorted by date then start time and holds at most 10 items. `needsReplyCount` is the full count before the cut. A missing time is `null`.
+- Hours on a project that no row lists are not added to any row. They appear in `warnings` as `2.00 h on unmapped projects: 999`.
+- `stale` is true when there is no snapshot, or when the snapshot's `weekStart` is not the current week in `timeZone`.
+- With no snapshot, `rows` is empty, `snapshotAt` is `null`, and `warnings` holds `No snapshot yet`.
+
+### Teamwork fetch and cache
+
+The server calls `GET https://<TEAMWORK_SITE>/projects/api/v3/time.json` with the user, the week's start and end dates, `pageSize=500`, and Basic auth built from the token. It reads pages until one has fewer than 500 items or `meta.page.hasMore` is false. It skips deleted logs and gives each request 8 seconds.
+
+The server keeps the computed hours for 20 seconds per week. Teamwork allows 150 requests a minute across the whole site, so the cache protects that limit. Reads at the same moment share one request.
+
+If Teamwork fails, the server reuses the last good hours. `hoursAt` keeps the old time and `warnings` says `Showing hours from <ISO time>`. If there are no earlier hours, `logged` is `null` and `warnings` says `Teamwork unavailable`.
+
+Run the tests with `npm test`.
+
 ## Files
 
 | File | What it is |
@@ -82,5 +197,7 @@ implemented in `server.js`.
 | `index.html` | 600×600 app shell, list + detail views |
 | `styles.css` | Display-first styling: black bg, ≥88px rows, big type |
 | `app.js` | D-pad/Neural Band key handling, filters, data loading with sample fallback |
-| `server.js` | Zero-dependency server: static files, `/api/slack/inbox`, `/slack/events` webhook |
+| `server.js` | Zero-dependency server: static files, `/api/slack/inbox`, `/slack/events` webhook, `/api/day` routes |
+| `day.js` | "My day" logic: snapshot validation, Teamwork fetch, merge math |
+| `test/day.test.js` | Tests for `day.js` and the `/api/day` routes. Run `npm test`. |
 | `manifest.json` | Web app manifest |
