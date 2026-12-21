@@ -27,6 +27,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { createDayService } = require('./day');
+const { createTranscribeService, MAX_BODY_BYTES: TRANSCRIBE_MAX_BODY_BYTES } = require('./transcribe');
 
 const PORT = process.env.PORT || 8080;
 const ROOT = __dirname;
@@ -311,6 +312,12 @@ const dayService = createDayService({
 
 const DAY_SNAPSHOT_MAX_BYTES = 64 * 1024;
 
+// Voice replies (see transcribe.js and the README section "Voice transcription").
+const transcribeService = createTranscribeService({
+  checkKey,
+  log: msg => console.error(msg),
+});
+
 // Reads a request body up to a byte limit. Resolves to { raw } or { tooLarge: true }.
 function readBody(req, limit) {
   return new Promise(resolve => {
@@ -523,6 +530,27 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // Voice transcription. The client sends the key in the JSON body, so the
+  // preflight needs only Content-Type.
+  if (url.pathname === '/api/transcribe') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+    if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
+    try {
+      const { raw, tooLarge } = await readBody(req, TRANSCRIBE_MAX_BODY_BYTES);
+      if (tooLarge) {
+        res.on('finish', () => req.destroy());
+        return sendJson(res, 413, { ok: false, error: 'body too large' }, { Connection: 'close' });
+      }
+      const out = await transcribeService.handle(raw);
+      return sendJson(res, out.status, out.body, out.headers);
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: 'server error' });
+    }
+  }
+
   if (url.pathname === '/slack/events' && req.method === 'POST') {
     let raw = '';
     req.on('data', c => raw += c);
@@ -565,4 +593,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, dayService };
+module.exports = { server, dayService, transcribeService };
