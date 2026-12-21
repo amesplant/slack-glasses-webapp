@@ -81,6 +81,8 @@ The G2 glasses app shows hours worked against hours allocated for each project. 
 
 The snapshot holds allocations, leave, and the calendar. The server fetches hours logged live from Teamwork on each read and merges them in. State lives in memory only. A restart on Render clears the snapshot, so the next morning post (or a manual post) restores it.
 
+The `scheduled/` folder holds the pieces that post the snapshot. `my-day-snapshot.md` is the prompt for the scheduled task. `post-snapshot.mjs` checks a snapshot file and posts it to `POST /api/day/snapshot`. `scheduled/README.md` explains how to save your key and run it. The task itself is not created yet.
+
 ### Environment variables
 
 | Name | Required | Default | What it is |
@@ -203,4 +205,6 @@ Run the tests with `npm test`.
 | `server.js` | Zero-dependency server: static files, `/api/slack/inbox`, `/slack/events` webhook, `/api/day` routes |
 | `day.js` | "My day" logic: snapshot validation, Teamwork fetch, merge math |
 | `test/day.test.js` | Tests for `day.js` and the `/api/day` routes. Run `npm test`. |
+| `scheduled/` | Prompt, post script, and setup guide for the My day snapshot task |
+| `test/post-snapshot.test.js` | Tests for `scheduled/post-snapshot.mjs`. Run `npm test`. |
 | `manifest.json` | Web app manifest |
