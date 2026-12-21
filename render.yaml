@@ -5,6 +5,10 @@ services:
     plan: starter
     buildCommand: ""
     startCommand: node server.js
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: SLACK_BOT_TOKEN
         sync: false
@@ -18,3 +22,5 @@ services:
         value: fueled.teamwork.com
       - key: TEAMWORK_USER_ID
         value: "333652"
+      - key: SNAPSHOT_FILE
+        value: /var/data/my-day-snapshot.json

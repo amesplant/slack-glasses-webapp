@@ -79,7 +79,7 @@ implemented in `server.js`.
 
 The G2 glasses app shows hours worked against hours allocated for each project. Two routes serve it. A Claude scheduled task posts a snapshot each morning. The glasses read a merged view every time they launch or refresh.
 
-The snapshot holds allocations, leave, and the calendar. The server fetches hours logged live from Teamwork on each read and merges them in. State lives in memory only. A restart on Render clears the snapshot, so the next morning post (or a manual post) restores it.
+The snapshot holds allocations, leave, and the calendar. The server fetches hours logged live from Teamwork on each read and merges them in. Without `SNAPSHOT_FILE`, the snapshot lives in memory only. A restart on Render then clears it. See "Snapshot storage" below.
 
 The `scheduled/` folder holds the pieces that post the snapshot. `my-day-snapshot.md` is the prompt for the scheduled task. `post-snapshot.mjs` checks a snapshot file and posts it to `POST /api/day/snapshot`. `scheduled/README.md` explains how to save your key and run it. The task itself is not created yet.
 
@@ -185,6 +185,22 @@ How the server computes each field:
 - `stale` is true when there is no snapshot, or when the snapshot's `weekStart` is not the current week in `timeZone`.
 - With no snapshot, `rows` is empty, `snapshotAt` is `null`, and `warnings` holds `No snapshot yet`.
 
+### Snapshot storage
+
+The server stores the last accepted snapshot in a file, so a restart does not erase it. The file holds the validated snapshot and `snapshotAt`, the time of the original post. It holds no key and no Teamwork hours. A restored snapshot keeps its real age, and `stale` still compares `weekStart` with the current week.
+
+Set `SNAPSHOT_FILE` to a file path to turn this on. With no value, the server keeps the snapshot in memory only, as before.
+
+- At start, the server reads the file and runs the same check it runs on a POST. A missing, empty, corrupt, or invalid file gives one short log line, and the server starts with no snapshot.
+- After each accepted POST, the server writes `<file>.tmp` in the same folder and renames it over the file. It creates the folder if it is missing.
+- If the write fails, the POST still succeeds. The server logs one short line and keeps serving from memory.
+
+On Render, `render.yaml` attaches a persistent disk named `data` at `/var/data` with 1 GB, and sets `SNAPSHOT_FILE` to `/var/data/my-day-snapshot.json`. Only files under the mount path survive a deploy or restart. Render's disk docs say a disk attaches to a paid service, and a disk is reachable from one instance only. This service already runs on the paid `starter` plan. They also say a disk turns off zero-downtime deploys, so each deploy has a few seconds with no service. See https://render.com/docs/disks.
+
+The cost is a monthly charge per GB. Render's pricing page lists persistent disks at $0.25 per GB per month, which is $0.25 a month for 1 GB. See https://render.com/pricing. Check that page for the current price.
+
+Without the disk, every deploy and every restart erases the snapshot. The glasses then show "No snapshot yet" until the next post.
+
 ### Teamwork fetch and cache
 
 The server calls `GET https://<TEAMWORK_SITE>/projects/api/v3/time.json` with the user, the week's start and end dates, `pageSize=500`, and Basic auth built from the token. It reads pages until one has fewer than 500 items or `meta.page.hasMore` is false. It skips deleted logs and gives each request 8 seconds.
@@ -257,5 +273,6 @@ The OpenAI call uses `POST https://api.openai.com/v1/audio/transcriptions` with 
 | `test/transcribe.test.js` | Tests for `transcribe.js` and the `/api/transcribe` route. Run `npm test`. |
 | `test/day.test.js` | Tests for `day.js` and the `/api/day` routes. Run `npm test`. |
 | `scheduled/` | Prompt, post script, and setup guide for the My day snapshot task |
+| `test/snapshot-storage.test.js` | Tests for saving and restoring the snapshot. Run `npm test`. |
 | `test/post-snapshot.test.js` | Tests for `scheduled/post-snapshot.mjs`. Run `npm test`. |
 | `manifest.json` | Web app manifest |
