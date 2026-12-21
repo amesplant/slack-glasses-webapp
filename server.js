@@ -27,6 +27,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { createDayService } = require('./day');
+const { createDismissedStore } = require('./dismissed-store');
 const { createTranscribeService, MAX_BODY_BYTES: TRANSCRIBE_MAX_BODY_BYTES } = require('./transcribe');
 
 const PORT = process.env.PORT || 8080;
@@ -127,7 +128,11 @@ function formatTime(ts) {
 // keep-warm check pings every 10 min, and search/history rate limits
 // are per-minute, so uncached polling would throttle itself.
 let inboxCache = { at: 0, value: null };
-const dismissedIds = new Set();
+// Dismissed ids persist to DISMISSED_FILE when it is set. See dismissed-store.js.
+const dismissedIds = createDismissedStore({
+  file: process.env.DISMISSED_FILE,
+  log: msg => console.error(`dismissed: ${msg}`),
+});
 async function fetchSlackInbox() {
   if (inboxCache.value && Date.now() - inboxCache.at < 45000) {
     return inboxCache.value;
@@ -272,7 +277,7 @@ async function fetchBotInbox(token) {
       }
     }
     found.sort((a, b) => Number(b.ts) - Number(a.ts));
-    return { messages: found.slice(0, 20).map(({ ts, ...m }) => m) };
+    return { messages: found.filter(m => !dismissedIds.has(m.id)).slice(0, 20).map(({ ts, ...m }) => m) };
   } catch (err) {
     console.error('live inbox failed:', err.message);
     // Surface the Slack error (never the token) so an empty inbox is
@@ -439,6 +444,11 @@ const server = http.createServer(async (req, res) => {
       if (!/^[CDG][A-Z0-9]+$/.test(channel) || !/^\d+\.\d+$/.test(ts)) {
         return send(400, { ok: false, error: 'missing channel or ts' });
       }
+      // Hide the message first. Slack search keeps returning a mention after
+      // it is marked read, and Slack may refuse the mark, so hiding must not
+      // depend on the Slack call.
+      dismissedIds.addMany([`${channel}:${ts}`]);
+      inboxCache = { at: 0, value: null };
       try {
         // conversations.mark needs im:write / channels:write /
         // groups:write user scopes depending on conversation type.
@@ -476,9 +486,9 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const ids = Array.isArray(body.ids) ? body.ids.slice(0, 1000) : [];
-      ids.forEach(id => dismissedIds.add(String(id)));
+      dismissedIds.addMany(ids);
       inboxCache = { at: 0, value: null };
-      return send(200, { ok: true, dismissed: dismissedIds.size });
+      return send(200, { ok: true, dismissed: dismissedIds.size() });
     });
     return;
   }

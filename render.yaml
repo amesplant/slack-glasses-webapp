@@ -24,3 +24,5 @@ services:
         value: "333652"
       - key: SNAPSHOT_FILE
         value: /var/data/my-day-snapshot.json
+      - key: DISMISSED_FILE
+        value: /var/data/dismissed-ids.json

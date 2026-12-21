@@ -195,6 +195,9 @@ Set `SNAPSHOT_FILE` to a file path to turn this on. With no value, the server ke
 - After each accepted POST, the server writes `<file>.tmp` in the same folder and renames it over the file. It creates the folder if it is missing.
 - If the write fails, the POST still succeeds. The server logs one short line and keeps serving from memory.
 
+The list of dismissed Slack message ids is stored on the same disk. Set `DISMISSED_FILE` to a file path, as `render.yaml` does with `/var/data/dismissed-ids.json`. Without a value, the list stays in memory.
+The file holds message ids only, and at most 2000. When the list is full, the oldest ids drop first.
+
 On Render, `render.yaml` attaches a persistent disk named `data` at `/var/data` with 1 GB, and sets `SNAPSHOT_FILE` to `/var/data/my-day-snapshot.json`. Only files under the mount path survive a deploy or restart. Render's disk docs say a disk attaches to a paid service, and a disk is reachable from one instance only. This service already runs on the paid `starter` plan. They also say a disk turns off zero-downtime deploys, so each deploy has a few seconds with no service. See https://render.com/docs/disks.
 
 The cost is a monthly charge per GB. Render's pricing page lists persistent disks at $0.25 per GB per month, which is $0.25 a month for 1 GB. See https://render.com/pricing. Check that page for the current price.
