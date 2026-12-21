@@ -9,7 +9,13 @@
  *
  * The Teamwork fetch function is injected, so tests can mock it.
  * Nothing here reads or writes the network except through that function.
+ *
+ * When SNAPSHOT_FILE is set, the service also saves each accepted snapshot
+ * to that file and loads it at start. Without it, memory is the only store.
  */
+
+const fs = require('node:fs');
+const path = require('node:path');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
@@ -245,6 +251,7 @@ function createDayService(opts = {}) {
   const log = opts.log || (() => {});
   const timeoutMs = opts.timeoutMs || FETCH_TIMEOUT_MS;
   let fetchFn = opts.fetchFn || ((...args) => globalThis.fetch(...args));
+  const snapshotFile = opts.snapshotFile !== undefined ? opts.snapshotFile : env.SNAPSHOT_FILE;
   let snapshot = null;
   let snapshotAt = null;
   const cache = new Map();     // key -> { at, hoursAt, byProject }
@@ -288,17 +295,61 @@ function createDayService(opts = {}) {
     return pending.then(
       fresh => ({ entry: fresh }),
       err => {
-        log(scrub(err && err.message ? err.message : err));
+        log(`teamwork fetch failed: ${scrub(err && err.message ? err.message : err)}`);
         return { entry, failed: true };
       },
     );
   }
 
+  // Writes the snapshot to a temp file next to the target, then renames it.
+  // A crash mid-write leaves the old file whole. A failure only logs a short
+  // line. The line holds no snapshot data and no error text.
+  function saveSnapshot() {
+    if (!snapshotFile) return;
+    const tmp = `${snapshotFile}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(snapshotFile), { recursive: true });
+      fs.writeFileSync(tmp, JSON.stringify({ snapshotAt, snapshot }));
+      fs.renameSync(tmp, snapshotFile);
+    } catch (err) {
+      log(`could not save snapshot (${err && err.code ? err.code : 'error'})`);
+      try { fs.rmSync(tmp, { force: true }); } catch { /* nothing more to do */ }
+    }
+  }
+
+  // Loads the saved snapshot at start. It runs the same check as a POST.
+  // A missing, empty, corrupt, or invalid file leaves the service empty.
+  function loadSnapshot() {
+    if (!snapshotFile) return;
+    let text;
+    try {
+      text = fs.readFileSync(snapshotFile, 'utf8');
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') log('could not read saved snapshot, starting empty');
+      return;
+    }
+    try {
+      const saved = JSON.parse(text);
+      const result = validateSnapshot(saved && saved.snapshot);
+      if (!result.ok || typeof saved.snapshotAt !== 'string' || Number.isNaN(Date.parse(saved.snapshotAt))) {
+        log('saved snapshot is not valid, starting empty');
+        return;
+      }
+      snapshot = result.snapshot;
+      snapshotAt = saved.snapshotAt;
+    } catch {
+      log('saved snapshot is empty or corrupt, starting empty');
+    }
+  }
+
   function setSnapshot(clean) {
     snapshot = clean;
     snapshotAt = new Date(now()).toISOString();
+    saveSnapshot();
     return snapshotAt;
   }
+
+  loadSnapshot();
 
   // Validates the POST body and stores the snapshot if it is valid.
   function ingestSnapshot(body) {

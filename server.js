@@ -307,7 +307,7 @@ function checkKey(provided) {
 }
 
 const dayService = createDayService({
-  log: msg => console.error(`my-day: teamwork fetch failed: ${msg}`),
+  log: msg => console.error(`my-day: ${msg}`),
 });
 
 const DAY_SNAPSHOT_MAX_BYTES = 64 * 1024;
