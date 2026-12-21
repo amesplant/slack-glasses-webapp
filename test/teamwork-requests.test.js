@@ -102,12 +102,29 @@ test('an unanswered mention appears with every contract field', async () => {
     project: 'BAMPFA',
     task: 'Review the header',
     from: 'Priya Shah',
+    fromId: '7',
     at: hoursAgo(30),
     ageDays: 1,
     text: '@Ames Plant can you answer this?',
     url: 'https://acme.teamwork.com/app/tasks/T1?c=c1',
   }]);
   assert.strictEqual(fetchFn.calls.length, 2);
+});
+
+test('fromId is the numeric id of the person who asked, as a string', async () => {
+  const { body } = await run({
+    mentions: [comment('c1', { by: '7' }), comment('c2', { task: 'T2', by: 8 })],
+  });
+  assert.deepStrictEqual(body.items.map(i => [i.from, i.fromId]), [['Priya Shah', '7'], ['Marcus Lee', '8']]);
+  for (const item of body.items) assert.strictEqual(typeof item.fromId, 'string');
+});
+
+test('fromId is an empty string when the comment has no author', async () => {
+  const c = comment('c1');
+  delete c.postedBy;
+  const { body } = await run({ mentions: [c] });
+  assert.strictEqual(body.items[0].from, 'Someone');
+  assert.strictEqual(body.items[0].fromId, '');
 });
 
 test('the request URLs carry the documented filters and use read-only GET calls', async () => {
