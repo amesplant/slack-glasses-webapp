@@ -444,6 +444,11 @@ const server = http.createServer(async (req, res) => {
       if (!/^[CDG][A-Z0-9]+$/.test(channel) || !/^\d+\.\d+$/.test(ts)) {
         return send(400, { ok: false, error: 'missing channel or ts' });
       }
+      // Hide the message first. Slack search keeps returning a mention after
+      // it is marked read, and Slack may refuse the mark, so hiding must not
+      // depend on the Slack call.
+      dismissedIds.addMany([`${channel}:${ts}`]);
+      inboxCache = { at: 0, value: null };
       try {
         // conversations.mark needs im:write / channels:write /
         // groups:write user scopes depending on conversation type.
