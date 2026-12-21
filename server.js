@@ -28,6 +28,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { createDayService } = require('./day');
 const { createTeamworkRequestsService } = require('./teamwork-requests');
+const { createTeamworkReplyService, MAX_BODY_BYTES: REPLY_MAX_BODY_BYTES } = require('./teamwork-reply');
 const { createDismissedStore } = require('./dismissed-store');
 const { createTranscribeService, MAX_BODY_BYTES: TRANSCRIBE_MAX_BODY_BYTES } = require('./transcribe');
 
@@ -321,6 +322,14 @@ const requestsService = createTeamworkRequestsService({
   log: msg => console.error(`teamwork-requests: ${msg}`),
 });
 
+// Teamwork replies (see teamwork-reply.js and the README section "Reply to a Teamwork request").
+const replyService = createTeamworkReplyService({
+  checkKey,
+  getRequests: () => requestsService.getRequests(),
+  clearCache: () => requestsService.clearCache(),
+  log: msg => console.error(`teamwork-reply: ${msg}`),
+});
+
 const DAY_SNAPSHOT_MAX_BYTES = 64 * 1024;
 
 // Voice replies (see transcribe.js and the README section "Voice transcription").
@@ -563,6 +572,28 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // Reply to a Teamwork request. The client sends the key in the JSON body,
+  // so the preflight needs only Content-Type. The body size check runs first,
+  // because the key sits inside the body.
+  if (url.pathname === '/api/teamwork/reply') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+    if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
+    try {
+      const { raw, tooLarge } = await readBody(req, REPLY_MAX_BODY_BYTES);
+      if (tooLarge) {
+        res.on('finish', () => req.destroy());
+        return sendJson(res, 413, { ok: false, error: 'body too large' }, { Connection: 'close' });
+      }
+      const out = await replyService.handle(raw);
+      return sendJson(res, out.status, out.body, out.headers);
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: 'server error' });
+    }
+  }
+
   // Voice transcription. The client sends the key in the JSON body, so the
   // preflight needs only Content-Type.
   if (url.pathname === '/api/transcribe') {
@@ -626,4 +657,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, dayService, transcribeService, requestsService };
+module.exports = { server, dayService, transcribeService, requestsService, replyService };

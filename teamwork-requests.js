@@ -170,6 +170,11 @@ function calendarDaysBetween(fromMs, toMs, timeZone) {
   return Math.max(0, Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / DAY_MS));
 }
 
+// Reads the Teamwork host from TEAMWORK_SITE. The reply module uses it too.
+function siteHost(env) {
+  return String(env.TEAMWORK_SITE || 'fueled.teamwork.com').replace(/^https?:\/\//, '').replace(/\/+$/, '');
+}
+
 // ---------- the service ----------
 
 function createTeamworkRequestsService(opts = {}) {
@@ -216,7 +221,7 @@ function createTeamworkRequestsService(opts = {}) {
   }
 
   async function build() {
-    const host = String(env.TEAMWORK_SITE || 'fueled.teamwork.com').replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    const host = siteHost(env);
     const userId = String(env.TEAMWORK_USER_ID || '333652');
     const timeZone = env.DISPLAY_TIME_ZONE || 'America/Chicago';
     const nowMs = now();
@@ -313,6 +318,7 @@ function createTeamworkRequestsService(opts = {}) {
           project: (project && firstString(project.name)) || 'Unknown project',
           task: (task && firstString(task.name, task.content, task.title)) || `Task ${rc.taskId}`,
           from: personName(author) || 'Someone',
+          fromId: rc.authorId || '',
           at: new Date(rc.ms).toISOString(),
           ageDays: calendarDaysBetween(rc.ms, nowMs, timeZone),
           text,
@@ -365,6 +371,7 @@ function createTeamworkRequestsService(opts = {}) {
 
 module.exports = {
   createTeamworkRequestsService,
+  siteHost,
   stripHtml,
   cutText,
   findMentions,

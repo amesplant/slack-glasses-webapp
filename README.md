@@ -303,6 +303,7 @@ Send the key in the `X-Reply-Key` header. The key is `REPLY_KEY`, the same one `
       "project": "BAMPFA",
       "task": "Review the header",
       "from": "Priya Shah",
+      "fromId": "7",
       "at": "2026-12-20T15:30:00.000Z",
       "ageDays": 1,
       "text": "@Ames Plant can you answer this?",
@@ -314,6 +315,7 @@ Send the key in the `X-Reply-Key` header. The key is `REPLY_KEY`, the same one `
 ```
 
 - `items` is sorted oldest first by `at` and holds at most 15 items. `count` is the full number of open requests, so it can be larger than `items.length`.
+- `fromId` is the Teamwork id of the person who wrote the comment, as a string. It is an empty string when the comment has no author. The reply route uses it for the mention.
 - `ageDays` counts calendar days from `at` to today. It is 0 for today. The server reads the days in `DISPLAY_TIME_ZONE`, which is `America/Chicago` when unset.
 - `text` is the comment as plain text. The server removes HTML and collapses whitespace. It cuts the text at 700 characters and ends it with `…`.
 - `warnings` holds short strings: `mention not confirmed`, `own comments truncated`, and `mention search truncated`.
@@ -331,8 +333,80 @@ The server keeps the result for 60 seconds. It does not keep an error. Reads at 
 
 - Teamwork Chat and Teamwork Desk are not available on this Teamwork plan, so the route does not read them.
 - Tasks assigned to you are not used. Only comments that mention you count.
-- The route does not reply to comments. The glasses app shows the list and nothing more.
+- The route does not reply to comments. `POST /api/teamwork/reply` does that. See "Reply to a Teamwork request".
 - The field names come from the Teamwork docs. They are not yet checked against live data. The code accepts `postedBy` or `createdBy`, `postedDateTime` or `createdAt`, and `htmlBody`, `html`, or `body`.
+
+## Reply to a Teamwork request
+
+`POST /api/teamwork/reply` posts a plain-text reply as a comment on a Teamwork task. The glasses app calls it after the user confirms the transcribed reply. The server posts nothing without that call. It also posts nothing for a task that is not in the current requests list.
+
+### Route
+
+The client sends the key in the JSON body, so the browser preflight needs only `Content-Type`. `OPTIONS` answers 204 like `/api/transcribe` does. The body limit is 10 KB.
+
+```json
+{ "key": "<REPLY_KEY>", "taskId": "7654321", "commentId": "1234567", "text": "Looks good. I will send it today." }
+```
+
+- `taskId` and `commentId` are strings of digits. They come from `taskId` and `id` of an item in `GET /api/teamwork/requests`.
+- `text` is the reply. The server trims it. It must have 1 to 2000 characters after trimming.
+
+A success returns `{ "ok": true, "postedAt": "2026-12-21T18:00:00.000Z" }`. The server does not return the new Teamwork comment.
+
+| Status | Meaning |
+|---|---|
+| 200 | The comment is posted. |
+| 400 | Bad JSON, a `taskId` or `commentId` that is not digits, empty text, or text over 2000 characters. |
+| 401 | The key is wrong. |
+| 403 | The task and comment pair is not in the current requests list. |
+| 409 | The same task and the same text were sent in the last 2 minutes. |
+| 413 | The body is over 10 KB. |
+| 429 | More than 10 replies in the last hour. The `Retry-After` header gives the seconds to wait. |
+| 502 | Teamwork failed. The body is `{ "ok": false, "error": "<short message>" }`. The message never holds the token. |
+| 503 | `REPLY_KEY` or `TEAMWORK_TOKEN` is not set. |
+
+The server checks in this order: 503, 401, 400, 403, 409, 429, then the post. The 413 check comes first of all, because the key is inside the body. A request that gets 401, 400, 403, or 409 does not use one of the 10 hourly slots. The code is in `teamwork-reply.js`. It needs no new environment variable.
+
+### Safeguards
+
+1. The pair must be a current request. The server reads the list from the same code as `GET /api/teamwork/requests`. If the cached list lacks the pair, the server reads Teamwork again once. If the pair is still missing, the answer is 403 `not a current request`.
+2. The server takes the asker's id and name from that list. It ignores any such field in the body.
+3. A reply has at most 2000 characters.
+4. The same text on the same task is refused for 2 minutes. This guards against a double press. After a 4xx answer from Teamwork, the user may send the reply again at once. After a 5xx answer or a network error, the guard stays, because the comment may have posted.
+5. The server posts at most 10 replies per hour.
+6. The server never logs the reply text, the token, or the Authorization header. A failure logs the status code and the task id only.
+7. A successful post clears the requests cache. The next read of the list goes to Teamwork.
+
+### What the server sends to Teamwork
+
+The server makes one call: `POST https://<TEAMWORK_SITE>/projects/api/v3/tasks/<taskId>/comments.json`. It uses Basic auth built from the token and an 8 second limit. The comment posts as the token's user. It is a normal task comment, not a thread reply. This is an example with fake data:
+
+```json
+{
+  "comment": {
+    "body": "<a href=\"/app/people/7\" data-mention=\"true\">@Priya Shah</a> Looks good. I will send it today.",
+    "contentType": "HTML",
+    "parseMentions": true
+  },
+  "commentOptions": { "parseMentions": true }
+}
+```
+
+The comment starts with a mention of the person who asked. The mention is a link in the format Teamwork uses, with `data-mention="true"`. The Teamwork SDK says `parseMentions` makes the API read that link and notify the mentioned person. The Teamwork API docs list `parseMentions` under `commentOptions`. The SDK sends it inside `comment`. The server sends it in both places.
+
+The server escapes the reply text for HTML: `&`, `<`, `>`, `"`, and `'`. A line break becomes `<br>`. The server also writes `@` as `&#64;`, so a spoken "@name" cannot mention a second person. The server sets no `notify` field.
+
+### Not checked against live Teamwork
+
+Nobody has run this against live Teamwork yet. These points are open:
+
+- Whether the mention link notifies the asker. The Teamwork docs do not describe the link. The SDK comment does.
+- Whether `parseMentions` works in `comment`, in `commentOptions`, or both.
+- Which people a comment notifies when `notify` is missing.
+- Whether `&#64;` keeps a spoken `@name` from mentioning someone.
+- How Teamwork shows the comment.
+
+Test with a task you own before you rely on it.
 
 ## Files
 
@@ -341,10 +415,12 @@ The server keeps the result for 60 seconds. It does not keep an error. Reads at 
 | `index.html` | 600×600 app shell, list + detail views |
 | `styles.css` | Display-first styling: black bg, ≥88px rows, big type |
 | `app.js` | D-pad/Neural Band key handling, filters, data loading with sample fallback |
-| `server.js` | Zero-dependency server: static files, `/api/slack/inbox`, `/slack/events` webhook, `/api/day` routes, `/api/teamwork/requests`, `/api/transcribe` |
+| `server.js` | Zero-dependency server: static files, `/api/slack/inbox`, `/slack/events` webhook, `/api/day` routes, `/api/teamwork/requests`, `/api/teamwork/reply`, `/api/transcribe` |
 | `day.js` | "My day" logic: snapshot validation, Teamwork fetch, merge math |
 | `teamwork-requests.js` | Teamwork requests logic: finds unanswered mentions, filters, cache |
+| `teamwork-reply.js` | Reply logic: current-request check, mention, duplicate and hourly limits, the Teamwork post |
 | `transcribe.js` | Voice transcription logic: WAV checks, OpenAI call, rate limit |
+| `test/teamwork-reply.test.js` | Tests for `teamwork-reply.js` and the `/api/teamwork/reply` route. Run `npm test`. |
 | `test/transcribe.test.js` | Tests for `transcribe.js` and the `/api/transcribe` route. Run `npm test`. |
 | `test/teamwork-requests.test.js` | Tests for `teamwork-requests.js` and the `/api/teamwork/requests` route. Run `npm test`. |
 | `test/day.test.js` | Tests for `day.js` and the `/api/day` routes. Run `npm test`. |
