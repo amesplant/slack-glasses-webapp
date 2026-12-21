@@ -177,8 +177,8 @@ test('merge adds up hours per row and warns about unmapped projects', async () =
   assert.strictEqual(b.remaining, 13.25);
   assert.strictEqual(b.loggedToday, 2.25);
   assert.strictEqual(b.daily.length, 7);
-  assert.deepStrictEqual(b.daily[0], { date: '2026-12-21', logged: 2.25 });
-  assert.deepStrictEqual(b.daily[1], { date: '2026-12-22', logged: 0.5 });
+  assert.deepStrictEqual(b.daily[0], { date: '2026-12-21', logged: 2.25, leave: false });
+  assert.deepStrictEqual(b.daily[1], { date: '2026-12-22', logged: 0.5, leave: false });
 
   const ck = rowOf(day, 'ck');
   assert.strictEqual(ck.logged, 0.33);         // 20 min rounds to 0.33
@@ -251,8 +251,8 @@ test('today uses the snapshot time zone when it differs from UTC near midnight',
   assert.strictEqual(day.today, '2026-12-21');
   const b = rowOf(day, 'bampfa');
   assert.strictEqual(b.loggedToday, 1);
-  assert.deepStrictEqual(b.daily[0], { date: '2026-12-21', logged: 1 });
-  assert.deepStrictEqual(b.daily[1], { date: '2026-12-22', logged: 0.5 });
+  assert.deepStrictEqual(b.daily[0], { date: '2026-12-21', logged: 1, leave: false });
+  assert.deepStrictEqual(b.daily[1], { date: '2026-12-22', logged: 0.5, leave: false });
   assert.strictEqual(day.day.loggedHours, 1);
   assert.strictEqual(day.day.hoursLeft, 8);
 });
@@ -657,4 +657,40 @@ test('with no snapshot, needsReply is empty and the count is 0', async () => {
   const day = await svc.getDay();
   assert.deepStrictEqual(day.needsReply, []);
   assert.strictEqual(day.needsReplyCount, 0);
+});
+
+// ---------- leave days and working days ----------
+
+test('the response carries leaveDates, workingDays, and a leave flag on each daily entry', async () => {
+  const fetchFn = mockFetch([{ timelogs: [log(465001, 60, '2026-12-21T16:00:00Z')] }]);
+  const { svc } = makeService({ fetchFn });
+  svc.ingestSnapshot(snapshotBody({
+    leaveDates: ['2026-12-24', '2026-12-25'],
+    workingDays: ['2026-12-21', '2026-12-22', '2026-12-23'],
+  }));
+  const day = await svc.getDay();
+  assert.deepStrictEqual(day.leaveDates, ['2026-12-24', '2026-12-25']);
+  assert.deepStrictEqual(day.workingDays, ['2026-12-21', '2026-12-22', '2026-12-23']);
+  const daily = rowOf(day, 'bampfa').daily;
+  assert.deepStrictEqual(daily.map(d => d.leave),
+    [false, false, false, true, true, false, false]);
+  assert.deepStrictEqual(daily[0], { date: '2026-12-21', logged: 1, leave: false });
+});
+
+test('a snapshot without leaveDates gives an empty leaveDates array and no leave flags', async () => {
+  const fetchFn = mockFetch([{ timelogs: [] }]);
+  const { svc } = makeService({ fetchFn });
+  const body = snapshotBody();
+  delete body.leaveDates;
+  svc.ingestSnapshot(body);
+  const day = await svc.getDay();
+  assert.deepStrictEqual(day.leaveDates, []);
+  assert.ok(rowOf(day, 'ck').daily.every(d => d.leave === false));
+});
+
+test('with no snapshot, leaveDates and workingDays are empty arrays', async () => {
+  const { svc } = makeService({ fetchFn: mockFetch([{ timelogs: [] }]) });
+  const day = await svc.getDay();
+  assert.deepStrictEqual(day.leaveDates, []);
+  assert.deepStrictEqual(day.workingDays, []);
 });

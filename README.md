@@ -151,7 +151,7 @@ Both routes answer before the static-file fallback. No file serves the snapshot.
       "id": "bampfa", "label": "BAMPFA", "group": "project",
       "target": 16, "kind": "allocated",
       "logged": 2.75, "remaining": 13.25, "loggedToday": 2.25,
-      "daily": [{ "date": "2026-12-21", "logged": 2.25 }]
+      "daily": [{ "date": "2026-12-21", "logged": 2.25, "leave": false }]
     }
   ],
   "totals": { "target": 25.5, "logged": 4.08, "remaining": 21.42 },
@@ -161,6 +161,8 @@ Both routes answer before the static-file fallback. No file serves the snapshot.
   },
   "needsReply": [{ "date": "2026-12-22", "start": "11:00", "end": "11:30", "title": "Planning" }],
   "needsReplyCount": 1,
+  "leaveDates": ["2026-12-25"],
+  "workingDays": ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"],
   "warnings": []
 }
 ```
@@ -169,7 +171,8 @@ How the server computes each field:
 
 - `target` is `allocated` when the row has it, and `planned` otherwise. `kind` says which one. A row with neither has `target` of `null`.
 - `logged` is the sum of Teamwork minutes for the row's project IDs, divided by 60 and rounded to 2 decimals. `remaining` is `target - logged`, never below 0.
-- `daily` lists all seven days of the week, Monday first. `loggedToday` is the entry for `today`.
+- `daily` lists all seven days of the week, Monday first. Each entry has `leave`, which is true when that date is in `leaveDates`. `loggedToday` is the entry for `today`.
+- `leaveDates` and `workingDays` repeat the snapshot lists. Each is an empty array when the snapshot has none, and when there is no snapshot.
 - When hours are unavailable, `logged`, `remaining`, and `loggedToday` are `null` and `daily` is empty.
 - `totals` add up the rows that have a value.
 - `day.working` is true when `today` is in `workingDays` and not in `leaveDates`. `day.hoursLeft` is `dayHours[today]` minus `day.loggedHours`, never below 0. It is 0 on a day off, and `null` when hours are unavailable.

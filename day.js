@@ -317,6 +317,8 @@ function createDayService(opts = {}) {
         rows: [],
         totals: { target: 0, logged: 0, remaining: 0 },
         day: { date: today, working: false, loggedHours: null, hoursLeft: 0, events: [] },
+        leaveDates: [],
+        workingDays: [],
         needsReply: [],
         needsReplyCount: 0,
         warnings: ['No snapshot yet'],
@@ -367,7 +369,9 @@ function createDayService(opts = {}) {
       out.logged = minutesToHours(totalMinutes);
       out.remaining = target === null ? null : round2(Math.max(0, target - out.logged));
       out.loggedToday = minutesToHours(minutesByDay[today] || 0);
-      out.daily = weekDates.map(date => ({ date, logged: minutesToHours(minutesByDay[date] || 0) }));
+      out.daily = weekDates.map(date => ({
+        date, logged: minutesToHours(minutesByDay[date] || 0), leave: snap.leaveDates.includes(date),
+      }));
       return out;
     });
 
@@ -420,6 +424,8 @@ function createDayService(opts = {}) {
         date: e.date, start: e.start || null, end: e.end || null, title: e.title,
       })),
       needsReplyCount: pending.length,
+      leaveDates: snap.leaveDates.slice(),
+      workingDays: snap.workingDays.slice(),
       warnings,
     };
   }
