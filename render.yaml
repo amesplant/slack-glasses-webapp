@@ -2,7 +2,7 @@ services:
   - type: web
     name: slack-glasses-server
     runtime: node
-    plan: free
+    plan: starter
     buildCommand: ""
     startCommand: node server.js
     envVars:
@@ -10,3 +10,9 @@ services:
         sync: false
       - key: SLACK_SIGNING_SECRET
         sync: false
+      - key: TEAMWORK_TOKEN
+        sync: false
+      - key: TEAMWORK_SITE
+        value: fueled.teamwork.com
+      - key: TEAMWORK_USER_ID
+        value: "333652"
