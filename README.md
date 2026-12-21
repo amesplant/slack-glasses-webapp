@@ -195,6 +195,55 @@ If Teamwork fails, the server reuses the last good hours. `hoursAt` keeps the ol
 
 Run the tests with `npm test`.
 
+## Voice transcription
+
+The G2 glasses record a spoken reply and send it to `POST /api/transcribe`. The server sends the audio to OpenAI speech-to-text and returns the text. The glasses app then shows the text for you to confirm before it posts the reply to Slack.
+
+The audio goes to OpenAI. This server does not store it. The audio stays in memory while one request runs, and then it is gone. The server never logs the audio, the reply key, or the OpenAI key. OpenAI keeps its own data under its own terms.
+
+### Environment variables
+
+| Name | Required | Default | What it is |
+|---|---|---|---|
+| `REPLY_KEY` | yes | none | Shared key, the same one the other routes use. |
+| `OPENAI_API_KEY` | yes | none | Your OpenAI API key. With no value, the route answers 503 and the glasses show "Voice not configured". |
+| `OPENAI_TRANSCRIBE_MODEL` | no | `gpt-transcribe` | The OpenAI model id. |
+| `TRANSCRIBE_LANGUAGE` | no | `en` | A two-letter language code, such as `es`. |
+
+Set the values in the Render dashboard or your shell. Do not commit them. `gpt-transcribe` takes a list of languages, so the server sends `languages[]`. Any other model gets the single `language` field.
+
+### Route
+
+`POST /api/transcribe` takes JSON with four fields. The glasses client sends all four.
+
+| Field | Meaning |
+|---|---|
+| `key` | Must equal `REPLY_KEY`. The key goes in the body, not in a header. |
+| `audio` | A WAV file as base64. The glasses send 16 kHz mono audio. |
+| `format` | Optional. If you send it, it must be `wav`. |
+| `sampleRate` | Optional. The server ignores it and reads the rate from the WAV header. |
+
+A success returns `{ "ok": true, "text": "..." }` with the text trimmed. If nobody spoke, `text` is an empty string. The glasses show "nothing heard" for that.
+
+| Status | Meaning |
+|---|---|
+| 200 | The transcript, possibly empty. |
+| 400 | Bad JSON, bad base64, no WAV header, empty audio, or audio longer than 35 seconds. |
+| 401 | The key is wrong. |
+| 413 | The body is over 2 MB. |
+| 429 | More than 20 transcriptions in the last 10 minutes. The `Retry-After` header gives the wait in seconds. |
+| 502 | OpenAI returned an error or could not be reached. |
+| 503 | `REPLY_KEY` or `OPENAI_API_KEY` is not set. |
+| 504 | OpenAI did not answer within 20 seconds. |
+
+`OPTIONS /api/transcribe` answers the browser preflight with the method `POST` and the header `Content-Type`, from any origin.
+
+### Limits
+
+Each call costs money, so the server limits it. The limit counts every transcription sent to OpenAI, across all clients, since the server started. A restart on Render resets the count. The limit is 20 transcriptions per 10 minutes. The audio limit is 35 seconds, and the glasses record at most 30. The constants are at the top of `transcribe.js`.
+
+The OpenAI call uses `POST https://api.openai.com/v1/audio/transcriptions` with `response_format=json`. The server gives it 20 seconds to answer. OpenAI documents the endpoint at https://developers.openai.com/api/docs/guides/speech-to-text.
+
 ## Files
 
 | File | What it is |
@@ -202,8 +251,10 @@ Run the tests with `npm test`.
 | `index.html` | 600×600 app shell, list + detail views |
 | `styles.css` | Display-first styling: black bg, ≥88px rows, big type |
 | `app.js` | D-pad/Neural Band key handling, filters, data loading with sample fallback |
-| `server.js` | Zero-dependency server: static files, `/api/slack/inbox`, `/slack/events` webhook, `/api/day` routes |
+| `server.js` | Zero-dependency server: static files, `/api/slack/inbox`, `/slack/events` webhook, `/api/day` routes, `/api/transcribe` |
 | `day.js` | "My day" logic: snapshot validation, Teamwork fetch, merge math |
+| `transcribe.js` | Voice transcription logic: WAV checks, OpenAI call, rate limit |
+| `test/transcribe.test.js` | Tests for `transcribe.js` and the `/api/transcribe` route. Run `npm test`. |
 | `test/day.test.js` | Tests for `day.js` and the `/api/day` routes. Run `npm test`. |
 | `scheduled/` | Prompt, post script, and setup guide for the My day snapshot task |
 | `test/post-snapshot.test.js` | Tests for `scheduled/post-snapshot.mjs`. Run `npm test`. |

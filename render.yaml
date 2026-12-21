@@ -12,6 +12,8 @@ services:
         sync: false
       - key: TEAMWORK_TOKEN
         sync: false
+      - key: OPENAI_API_KEY
+        sync: false
       - key: TEAMWORK_SITE
         value: fueled.teamwork.com
       - key: TEAMWORK_USER_ID
