@@ -75,6 +75,10 @@ SLACK_BOT_TOKEN=xoxb-... SLACK_SIGNING_SECRET=... node server.js
 Signature verification for `/slack/events` is already
 implemented in `server.js`.
 
+### Which messages the inbox returns
+
+The inbox picks messages by priority, not only by time. DMs and mentions come first. Posts from the channels in `WATCH_CHANNELS` fill the rest, with at most 3 posts per channel. Messages from the last 24 hours rank before older ones, and the list holds 30 messages in total. The server sorts the final list newest first. Without this rule, busy channels filled all 30 slots and pushed out DMs. The logic is in `inbox-select.js`.
+
 ## My day API
 
 The G2 glasses app shows hours worked against hours allocated for each project. Two routes serve it. A Claude scheduled task posts a snapshot each morning. The glasses read a merged view every time they launch or refresh.
@@ -419,10 +423,12 @@ Test with a task you own before you rely on it.
 | `day.js` | "My day" logic: snapshot validation, Teamwork fetch, merge math |
 | `teamwork-requests.js` | Teamwork requests logic: finds unanswered mentions, filters, cache |
 | `teamwork-reply.js` | Reply logic: current-request check, mention, duplicate and hourly limits, the Teamwork post |
+| `inbox-select.js` | Picks which Slack messages the inbox returns: DMs and mentions first, a cap per watched channel, fresh before stale |
 | `transcribe.js` | Voice transcription logic: WAV checks, OpenAI call, rate limit |
 | `test/teamwork-reply.test.js` | Tests for `teamwork-reply.js` and the `/api/teamwork/reply` route. Run `npm test`. |
 | `test/transcribe.test.js` | Tests for `transcribe.js` and the `/api/transcribe` route. Run `npm test`. |
 | `test/teamwork-requests.test.js` | Tests for `teamwork-requests.js` and the `/api/teamwork/requests` route. Run `npm test`. |
+| `test/inbox-select.test.js` | Tests for `inbox-select.js`. Run `npm test`. |
 | `test/day.test.js` | Tests for `day.js` and the `/api/day` routes. Run `npm test`. |
 | `scheduled/` | Prompt, post script, and setup guide for the My day snapshot task |
 | `test/snapshot-storage.test.js` | Tests for saving and restoring the snapshot. Run `npm test`. |

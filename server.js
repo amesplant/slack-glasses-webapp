@@ -30,6 +30,7 @@ const { createDayService } = require('./day');
 const { createTeamworkRequestsService } = require('./teamwork-requests');
 const { createTeamworkReplyService, MAX_BODY_BYTES: REPLY_MAX_BODY_BYTES } = require('./teamwork-reply');
 const { createDismissedStore } = require('./dismissed-store');
+const { selectInbox } = require('./inbox-select');
 const { createTranscribeService, MAX_BODY_BYTES: TRANSCRIBE_MAX_BODY_BYTES } = require('./transcribe');
 
 const PORT = process.env.PORT || 8080;
@@ -229,8 +230,10 @@ async function fetchUserInbox(token) {
 
     const seen = new Set();
     const deduped = found.filter(m => !seen.has(m.id) && seen.add(m.id));
-    deduped.sort((a, b) => Number(b.ts) - Number(a.ts));
-    return { messages: deduped.filter(m => !dismissedIds.has(m.id)).slice(0, 30) };
+    // Drop dismissed ids first, so they never take a slot. Then pick by
+    // priority. See inbox-select.js.
+    const visible = deduped.filter(m => !dismissedIds.has(m.id));
+    return { messages: selectInbox(visible) };
   } catch (err) {
     console.error('live inbox failed:', err.message);
     return { messages: [], error: err.message };
